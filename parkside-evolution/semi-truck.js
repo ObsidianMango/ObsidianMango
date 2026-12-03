@@ -1,8 +1,23 @@
 import {detailKit} from './vehicle-detail-kit.js';
 // Ten tractor tires and eight trailer tires. The trailer is one replayable assembly.
 export function buildSemiTruck(T,c){
- const k=detailKit(T),{box,cyl,tube,pane}=k;
- k.mat('paint',0x234e69,.38,.32);k.mat('cargo',0xd9dfdc,.25,.58);
+ const k=detailKit(T),{box,cyl,tube,pane,rounded}=k;
+ const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;
+ const ctx=canvas.getContext('2d'),wash=ctx.createLinearGradient(0,0,0,256);
+ wash.addColorStop(0,'#fff9e9');wash.addColorStop(.72,'#e9e1ce');wash.addColorStop(1,'#afa193');
+ ctx.fillStyle=wash;ctx.fillRect(0,0,256,256);
+ for(let i=0;i<87;i++){
+  const x=(i*47.27)%256,y=(i*33.61)%256;
+  ctx.fillStyle=i%3?'#69584624':'#68544642';
+  ctx.fillRect(x,y,.45+(i%4)*.29,12+(i*13)%49);
+ }
+ const cargoMap=new T.CanvasTexture(canvas);cargoMap.colorSpace=T.SRGBColorSpace;
+ k.mat('paint',0x21616d,.32,.36);
+ k.mat('cargo',0xe2ded4,.12,.64,{map:cargoMap});
+ k.mat('trailerStripe',0xaa804d,.12,.57,{map:cargoMap});
+ k.mat('amberLens',0xe89125,.12,.26,{emissive:0xff9b24,emissiveIntensity:1.45});
+ k.mat('tailLens',0xb2222e,.15,.24,{emissive:0xd22a26,emissiveIntensity:.36});
+ k.mat('lens',0xfff0c5,.12,.21,{emissive:0xffe0a1,emissiveIntensity:1.7});
  box('chassis',1.8,.24,6.7,0,.72,0,'steel');
  k.loft('bonnet',[[-3.55,.88,1.12,1.88],[-3.25,1.01,1.12,2.02],[-1.75,1.01,1.12,2.12]],'paint');box('grille',1.6,.95,.12,0,1.5,-3.59,'trim');
  for(let i=-6;i<=6;i++)box('grille',.055,.79,.05,i*.105,1.5,-3.67,'black');
@@ -15,7 +30,8 @@ export function buildSemiTruck(T,c){
   box(n,.08,.07,.28,side*1.2,2.05,.2,'trim');box('step-'+side,.36,.18,1.7,side*1.18,.98,-.45,'trim');
   cyl('tank-'+side,.36,1.6,side*.92,.82,1.0,'trim','z');cyl('exhaust-'+side,.085,3.25,side*1.04,2.3,.7,'trim','y');
   tube('mirror-'+side,[[side*1.13,2.6,-1.5],[side*1.55,2.6,-1.5],[side*1.55,2.95,-1.5]],.035,'trim');box('mirror-'+side,.25,.48,.09,side*1.55,2.75,-1.5,'trim');
-  k.lamp('headlight-'+side,side*.85,1.25,-3.6,.15);
+  rounded('headlight-'+side,.51,.29,.21,side*1.0,1.16,-3.51,'trim',.035);
+  rounded('headlight-'+side,.39,.18,.03,side*1.0,1.16,-3.628,'lens',.02);
   for(const [end,z] of [['front',c.front],['rear',c.rear],['aux',2.65]]){
    const n='wheel-'+end+'-'+(side>0?'left':'right');
    // Detail-kit wheels are merged per material, including the inner dual tire.
@@ -30,7 +46,13 @@ export function buildSemiTruck(T,c){
  box('engine',.9,.65,1.15,0,1.35,-2.5,'steel');
  cyl('fifth-wheel',.65,.12,0,1.25,2.1,'black','y');
  const n='trailer';box(n,2.6,.16,12,0,1.25,8,'steel');box(n,2.6,.1,12,0,4.1,8,'cargo');
- for(const s of [-1,1]){box(n,.08,2.8,12,s*1.26,2.7,8,'cargo');for(let z=2.2;z<14;z+=.6)box(n,.04,2.7,.035,s*1.315,2.7,z,'trim');box(n,.04,.12,12,s*1.32,1.47,8,'paint');for(let z=2.4;z<14;z+=1.1)box(n,.045,.075,.32,s*1.35,1.34,z,'tailLens');}
+ for(const s of [-1,1]){
+  box(n,.08,2.8,12,s*1.26,2.7,8,'cargo');
+  box(n,.014,.59,11.98,s*1.303,2.3,8,'trailerStripe');
+  for(let z=2.2;z<14;z+=.6)box(n,.023,2.7,.025,s*1.318,2.7,z,'trim');
+  for(const y of [1.37,4.015])box(n,.065,.11,12,s*1.32,y,8,'trim');
+  for(let z=2.4;z<14;z+=1.1)box(n,.045,.075,.32,s*1.35,1.34,z,'tailLens');
+ }
  box(n,2.6,2.8,.08,0,2.7,2,'cargo');box(n,2.6,2.8,.08,0,2.7,14,'cargo');for(const x of [-.65,.65]){box(n,.04,2.45,.07,x,2.7,14.08,'trim');box(n,.28,.14,.08,x,1.42,14.1,'tailLens');}
  box(n,2.5,.16,.18,0,.65,14,'steel');
  for(const z of [11.6,12.85])for(const side of [-1,1])for(const x of [.89,1.19]){cyl(n,.5,.26,side*x,.5,z,'tire');cyl(n,.28,.28,side*x,.5,z,'trim');}
@@ -38,9 +60,9 @@ export function buildSemiTruck(T,c){
  // Coachwork stays merged into existing breakaway assemblies.
  for(const side of [-1,1]){
   k.wing('fender-front-'+side,side,c.front,.58,c.track,'paint');
-  box('bonnet',.025,.10,1.45,side*1.02,1.66,-2.55,'ivory');
+  box('bonnet',.025,.036,1.45,side*1.02,1.66,-2.55,'trailerStripe');
   for(let z=-3.1;z<-2;z+=.16)box('bonnet',.025,.22,.045,side*1.025,1.39,z,'black');
-  box('door-'+side,.025,.10,2.10,side*1.18,1.68,-.55,'ivory');
+  box('door-'+side,.025,.038,2.10,side*1.18,1.68,-.55,'trailerStripe');
   box('door-'+side,.035,.055,.38,side*1.19,2.07,-.15,'black');
   for(const z of [.5,1.5])k.torus('tank-'+side,.365,.025,side*.92,.82,z,'steel','z');
   box('step-'+side,.42,.10,1.5,side*1.2,.67,-.45,'steel');
@@ -73,6 +95,8 @@ export function buildSemiTruck(T,c){
 
 export function createSemiTrailer({T,C,world,chassis,material}){
  let item=null,part=null,body=null,vehicle=null,joint=null;const pos=new T.Vector3(),q=new T.Quaternion();
+ const rearOffset=new C.Vec3(),rear=new C.Vec3(),rearAxis=new C.Vec3(0,0,1),trailerAxis=new C.Vec3(),tractorAxis=new C.Vec3();
+ const reversePose={x:0,z:0,heading:0,articulation:0};
  function clear(){if(vehicle)vehicle.removeFromWorld(world);if(joint)world.removeConstraint(joint);item=part=body=vehicle=joint=null;}
  function configure(next){clear();if(!next.config.semi)return;item=next;part=item.assemblies.find(p=>p.name==='trailer');const h=part.userData.home;
   body=new C.Body({mass:3600,material,linearDamping:.03,angularDamping:.35,allowSleep:false,collisionFilterGroup:1|32});body.userData={kind:'semi trailer'};
@@ -87,5 +111,55 @@ export function createSemiTrailer({T,C,world,chassis,material}){
   for(const side of ['left','right']){const a=item.root.getObjectByName('wheel-aux-'+side),r=item.root.getObjectByName('wheel-rear-'+side);if(a?.userData.attached&&r?.userData.attached){a.quaternion.copy(r.quaternion);a.position.y=r.position.y;}}
  }
  function fits(target,ox,assess){if(!body)return false;const forward=body.quaternion.vmult(new C.Vec3(0,0,-1)),up=body.quaternion.vmult(new C.Vec3(0,1,0));return assess({x:body.position.x-ox,z:body.position.z,yaw:Math.atan2(-forward.x,-forward.z),halfWidth:1.36,halfLength:6.2,speed:body.velocity.length(),up:up.y,lastDirection:-1},target).valid;}
- return{configure,clear,reset,beforeStep,sync,fits,get body(){return body;},getInfo:()=>({active:!!body,tires:body?18:0,articulated:!!joint,position:body?{x:body.position.x,y:body.position.y,z:body.position.z}:null})};
+ function reverseGuidePose(){
+  if(!body||!part.userData.attached)return null;
+  const home=part.userData.home;
+  rearOffset.set(-home.x,0,14.2-home.z);
+  body.pointToWorldFrame(rearOffset,rear);
+  body.quaternion.vmult(rearAxis,trailerAxis);
+  chassis.quaternion.vmult(rearAxis,tractorAxis);
+  reversePose.x=rear.x;
+  reversePose.z=rear.z;
+  reversePose.heading=Math.atan2(trailerAxis.x,trailerAxis.z);
+  reversePose.articulation=Math.atan2(tractorAxis.x,tractorAxis.z)-reversePose.heading;
+  return reversePose;
+ }
+ return{configure,clear,reset,beforeStep,sync,fits,reverseGuidePose,get body(){return body;},getInfo:()=>({active:!!body,tires:body?18:0,articulated:!!joint,position:body?{x:body.position.x,y:body.position.y,z:body.position.z}:null})};
+}
+
+export function createTrailerReverseGuide(T,scene){
+ const dashCount=9,geometry=new T.BufferGeometry();
+ const vertices=new T.BufferAttribute(new Float32Array(2*dashCount*4*3),3);
+ vertices.setUsage(T.DynamicDrawUsage);
+ geometry.setAttribute('position',vertices);
+ const triangles=[];
+ for(let i=0;i<2*dashCount*4;i+=4)triangles.push(i,i+2,i+1,i+1,i+2,i+3);
+ geometry.setIndex(triangles);
+ const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({
+  color:0x8bf7b5,transparent:true,opacity:.92,depthWrite:false,side:T.DoubleSide
+ }));
+ mesh.name='Trailer reverse guide';
+ mesh.frustumCulled=false;
+ mesh.visible=false;
+ scene.add(mesh);
+ return (pose,steering)=>{
+  mesh.visible=!!pose;
+  if(!pose)return;
+  const {x,z,heading,articulation}=pose;
+  let vertex=0;
+  for(const side of [-1,1])for(let dash=0;dash<dashCount;dash++){
+   const start=.4+dash*1.05;
+   for(const distance of [start,start+.62]){
+    // The hitch first follows the tractor's angle. Steering contributes gradually down the guide.
+    const curvature=-Math.sin(articulation-Math.tan(steering)*distance/8)/12;
+    const angle=heading+curvature*distance;
+    const midpoint=(heading+angle)*.5;
+    for(const edge of [-.057,.057]){
+     const lateral=side*1.29+edge;
+     vertices.setXYZ(vertex++,x+Math.sin(midpoint)*distance+Math.cos(angle)*lateral,.104,z+Math.cos(midpoint)*distance-Math.sin(angle)*lateral);
+    }
+   }
+  }
+  vertices.needsUpdate=true;
+ };
 }

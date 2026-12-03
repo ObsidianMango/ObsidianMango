@@ -93,8 +93,47 @@ export function createSurfaceTextures(T){
 }
 
 export function createSky(T,scene){
- const uniforms={sky:{value:new T.Color(0x93bed1)},horizon:{value:new T.Color(0xc9d5c6)}};
- const material=new T.ShaderMaterial({uniforms,side:T.BackSide,depthWrite:false,vertexShader:'varying vec3 vDirection; void main(){vDirection=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'varying vec3 vDirection;uniform vec3 sky;uniform vec3 horizon;void main(){vec3 d=normalize(vDirection);float h=smoothstep(-.06,.78,d.y);vec3 color=mix(horizon,sky,h);float cloud=sin(d.x*18.0+d.z*7.0)*sin(d.z*24.0-d.x*5.0)+sin(d.x*38.0+d.z*28.0)*.25;float veil=smoothstep(.42,.92,cloud)*smoothstep(.12,.35,d.y)*(1.0-smoothstep(.65,.94,d.y));color=mix(color,vec3(.91,.94,.90),veil*.48);gl_FragColor=vec4(color,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>}',fog:false});
+ const uniforms={sky:{value:new T.Color(0x93bed1)},horizon:{value:new T.Color(0xc9d5c6)},dusk:{value:0}};
+ const material=new T.ShaderMaterial({
+  uniforms,side:T.BackSide,depthWrite:false,fog:false,
+  vertexShader:'varying vec3 vDirection; void main(){vDirection=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+  fragmentShader:`
+   varying vec3 vDirection;
+   uniform vec3 sky;
+   uniform vec3 horizon;
+   uniform float dusk;
+   void main(){
+    vec3 d=normalize(vDirection);
+    float h=smoothstep(-.06,.78,d.y);
+    vec3 color=mix(horizon,sky,h);
+    float cloud=sin(d.x*18.0+d.z*7.0)*sin(d.z*24.0-d.x*5.0)+sin(d.x*38.0+d.z*28.0)*.25;
+    float veil=smoothstep(.42,.92,cloud)*smoothstep(.12,.35,d.y)*(1.0-smoothstep(.65,.94,d.y));
+    if(dusk>.5){
+     float bands=sin(d.y*63.0+d.x*12.0+sin(d.z*11.0)*1.3)+.27*sin(d.y*170.0+d.x*31.0+d.z*17.0);
+     float wisps=smoothstep(.2,1.05,bands)*smoothstep(-.01,.08,d.y)*(1.0-smoothstep(.62,.96,d.y));
+     color=mix(color,vec3(.064,.081,.136),wisps*.44);
+    }else{
+     color=mix(color,vec3(.91,.94,.90),veil*.48);
+    }
+    gl_FragColor=vec4(color,1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+   }
+  `
+ });
  const dome=new T.Mesh(new T.SphereGeometry(390,28,16),material);dome.renderOrder=-1;dome.frustumCulled=false;scene.add(dome);
- return {follow:camera=>dome.position.copy(camera.position),theme:color=>{uniforms.horizon.value.setHex(color).lerp(new T.Color(0xd5ddd0),.35);uniforms.sky.value.copy(uniforms.horizon.value).lerp(new T.Color(0x78adcf),.65);}};
+ const dayHorizon=new T.Color(0xd5ddd0),daySky=new T.Color(0x78adcf);
+ return {
+  follow:camera=>dome.position.copy(camera.position),
+  theme(color,dusk=false){
+   uniforms.dusk.value=Number(dusk);
+   uniforms.horizon.value.setHex(color);
+   if(dusk){
+    uniforms.sky.value.setHex(0x294e83);
+   }else{
+    uniforms.horizon.value.lerp(dayHorizon,.35);
+    uniforms.sky.value.copy(uniforms.horizon.value).lerp(daySky,.65);
+   }
+  }
+ };
 }
