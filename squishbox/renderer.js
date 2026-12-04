@@ -118,13 +118,20 @@ export class TrayRenderer {
     ctx.restore();
   }
 
-  draw(ball, kind) {
+  draw(ball, kind, board) {
     const ctx = this.ctx;
     const { width, height } = this.canvas;
     const pixels = width/(2*this.viewX);
     ctx.clearRect(0, 0, width, height);
     ctx.save();
     ctx.translate(width/2, height/2+CAMERA_CENTER*pixels);
+    board?.drawBase(ctx, pixels, CAMERA_COS, CAMERA_SIN);
+    if (board?.hideBall) {
+      ctx.restore();
+      return;
+    }
+    ctx.save();
+    ctx.globalAlpha = board?.ballOpacity ?? 1;
     this.shadow(ball, pixels);
     const cx = ball.x*pixels, cy = -(ball.y*CAMERA_COS+ball.height*CAMERA_SIN)*pixels;
     const span = Math.max(ball.scaleX,ball.scaleY,ball.scaleZ)*1.028;
@@ -155,6 +162,7 @@ export class TrayRenderer {
       const side = this.fallback.naturalHeight;
       ctx.drawImage(this.fallback, kind*side,0,side,side,cx-radius,cy-radius,radius*2,radius*2);
     }
+    ctx.restore();
     ctx.restore();
   }
 }

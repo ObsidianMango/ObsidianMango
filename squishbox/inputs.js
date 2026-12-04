@@ -204,11 +204,14 @@ export class ImpactSound {
     this.lastImpact = now;
 
     const padded = surface === "suede";
+    const brass = surface === "brass" || surface === "bumper";
     const hardness = 1 - material.softness;
     const gain = clamp(0.018 + speed*0.012, 0.024, 0.20) * (padded ? 0.57 : 1);
     const variance = 0.95 + Math.random()*0.10;
-    const fundamental = (padded ? 94 : 161 + 27*Math.abs(side))*variance;
-    const tail = padded ? 0.060 : 0.065 + hardness*0.055;
+    let frequency = padded ? 94 : 161 + 27*Math.abs(side);
+    if (brass) frequency = surface === "bumper" ? 650 : 830 + material.pitch * 0.42;
+    const fundamental = frequency * variance;
+    const tail = brass ? 0.086 : padded ? 0.060 : 0.065 + hardness*0.055;
     const output = context.createGain();
     const panner = context.createStereoPanner?.();
     if (panner) {
