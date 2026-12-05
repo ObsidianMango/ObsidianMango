@@ -1,7 +1,7 @@
 import { Ball, STEP, TRAY, clamp } from "../physics.js";
 import { ImpactSound, MotionInput } from "../inputs.js";
 import { TrayRenderer } from "../renderer.js";
-import { BALLS, LANE, START, SHOTS, Pachinko } from "./board.js";
+import { BALLS, LANE, START, LEVELS, Pachinko } from "./board.js";
 
 const find = id => document.getElementById(id);
 const stage = find("stage");
@@ -30,7 +30,9 @@ let kind = savedKind >= 0 ? savedKind : 3;
 let queuedKind = kind;
 let score = 0;
 let best = Math.max(0, Number(store.get("best")) || 0);
-let shots = SHOTS;
+let levelIndex = clamp(Math.trunc(Number(store.get("checkpoint"))) || 0, 0, LEVELS.length - 1);
+let progress = 0;
+let shots = LEVELS[levelIndex].balls;
 let frame = 0;
 let previousTime = 0;
 let accumulator = 0;
@@ -40,6 +42,7 @@ const ball = new Ball(BALLS[kind], (...impact) => sound.impact(...impact));
 const game = new Pachinko(ball, (speed, x, gold) => {
   sound.impact(ball.material, speed, x / TRAY.x, gold ? "bumper" : "brass");
 }, scoreShot);
+game.setLevel(levelIndex);
 const renderer = new TrayRenderer(stage, wake);
 const motion = new MotionInput(showMotion, () => {}, () => {});
 new ResizeObserver(() => {
@@ -67,12 +70,15 @@ function update(now) {
       accumulator -= STEP;
     }
     if (game.phase === "scored" && game.time > 1.08) {
-      if (shots) {
+      if (shots && progress < game.level.target) {
         loadBall();
         launchLabel.textContent = "Launch ball";
       } else {
         game.phase = "finished";
-        launchLabel.textContent = "Play again";
+        const cleared = progress >= game.level.target;
+        const final = levelIndex === LEVELS.length - 1;
+        launchLabel.textContent = cleared ? (final ? "Replay campaign" : "Next level") : "Retry level";
+        result.textContent = cleared ? (final ? "Campaign complete!" : game.level.name + " cleared!") : "Out of balls · Try another launch strength";
       }
       launch.setAttribute("aria-disabled", "false");
     }
@@ -87,6 +93,14 @@ function update(now) {
 }
 
 function updateScores() {
+  const level = LEVELS[levelIndex];
+  find("level-name").textContent = level.name;
+  find("level-number").textContent = `Level ${levelIndex + 1} / ${LEVELS.length}`;
+  find("goal").textContent = level.goal;
+  find("progress-count").textContent = Math.min(progress, level.target) + " / " + level.target;
+  find("goal-meter").max = level.target;
+  find("goal-meter").value = progress;
+  document.documentElement.style.setProperty("--level-color", level.color);
   find("score").textContent = number.format(score);
   find("shots").textContent = number.format(shots);
   find("best").textContent = number.format(best);
@@ -95,6 +109,16 @@ function updateScores() {
 function scoreShot(slot, value, bonus) {
   const earned = value + bonus;
   score += earned;
+  if (levelIndex === 0) progress = score;
+  if (levelIndex === 1) progress += bonus / 150;
+  if (levelIndex === 2 || (levelIndex === 3 && slot % 2 === 0)) {
+    game.collected.add(slot);
+    game.boardPixels = null;
+    progress = game.collected.size;
+  }
+  if (progress >= game.level.target) {
+    store.set("checkpoint", Math.min(levelIndex + 1, LEVELS.length - 1));
+  }
   if (score > best) {
     best = score;
     store.set("best", best);
@@ -212,7 +236,11 @@ for (const target of [launch, stage]) {
 
 launch.addEventListener("click", () => {
   if (game.phase === "finished") {
-    shots = SHOTS;
+    if (progress >= game.level.target) levelIndex = (levelIndex + 1) % LEVELS.length;
+    store.set("checkpoint", levelIndex);
+    game.setLevel(levelIndex);
+    progress = 0;
+    shots = game.level.balls;
     score = 0;
     loadBall();
     updateScores();

@@ -20,17 +20,26 @@ const DRAIN = -3.10;
 const PEG_HEIGHT = 0.15;
 const BRASS = "#e6bb6d";
 
-export const pegs = [
-  ...Array.from({length: 6}, (_, row) =>
-    Array.from({length: row % 2 ? 4 : 5}, (_, column) => ({
-      x: -2.43 + column * 0.96 + (row % 2 ? 0.48 : 0),
-      y: 1.94 - row * 0.71,
-      radius: row === 1 ? 0.101 : 0.083,
-    }))).flat(),
-  {x: -2.24, y: 1.06, radius: 0.17, gold: true},
-  {x: 0.84, y: 0.43, radius: 0.17, gold: true},
-  {x: -0.90, y: -1.31, radius: 0.17, gold: true},
-].map(peg => ({...peg, flash: 0, lit: false}));
+// Each row is viewed from the launcher end. Gold studs count once per ball.
+export const LEVELS = [
+  {name: "Walnut Arcade", goal: "Score 800 points", target: 800, balls: 6, color: "#f3cf84",
+    rows: ["o.o.o.o.o", ".o.o.o.o.", "o.G...G.o", ".o.o.o.o.", "o.o.G.o.o", ".o.o.o.o."]},
+  {name: "Gold Rush", goal: "Hit 4 gold bumpers", target: 4, balls: 8, color: "#f2ae60",
+    rows: [".G.....G.", "..o...o..", "o..G.G..o", ".o.....o.", "..G.o.G..", "o..o.o..o"]},
+  {name: "Switchback", goal: "Land in 3 different pockets", target: 3, balls: 9, color: "#8edac5",
+    rows: ["o.o.G....", ".o.o...o.", "....G.o.o", ".o...o.o.", "o.o.G....", ".o.o...o."]},
+  {name: "Crown Jewels", goal: "Collect the left, center and right pockets", target: 3, balls: 12, color: "#d9aff8",
+    rows: ["....G....", "..o...o..", "G...o...G", ".o.G.G.o.", "..o...o..", "o...G...o"]},
+];
+
+function makePegs(rows) {
+  return rows.flatMap((row, index) => [...row].flatMap((symbol, column) => {
+    if (symbol === ".") return [];
+    const gold = symbol === "G";
+    return [{x: -2.40 + column * 0.465, y: 1.99 - index * 0.71,
+      radius: gold ? 0.16 : 0.085, gold, flash: 0, lit: false}];
+  }));
+}
 
 function slotLeft(index) {
   return LEFT + WIDTH * index;
@@ -41,6 +50,14 @@ export class Pachinko {
     this.ball = ball;
     this.onPeg = onPeg;
     this.onScore = onScore;
+    this.setLevel(0);
+  }
+
+  setLevel(index) {
+    this.level = LEVELS[index];
+    this.pegs = makePegs(this.level.rows);
+    this.collected = new Set();
+    this.boardPixels = null;
     this.load();
   }
 
@@ -57,7 +74,7 @@ export class Pachinko {
     this.ball.x = LANE;
     this.ball.y = START;
     this.ball.vx = this.ball.vy = this.ball.rollingX = this.ball.rollingY = 0;
-    for (const peg of pegs) {
+    for (const peg of this.pegs) {
       peg.flash = 0;
       peg.lit = false;
     }
@@ -71,7 +88,7 @@ export class Pachinko {
 
   step(dt, motion) {
     this.time += dt;
-    for (const peg of pegs) peg.flash = Math.max(0, peg.flash - dt * 3.2);
+    for (const peg of this.pegs) peg.flash = Math.max(0, peg.flash - dt * 3.2);
     const ball = this.ball;
     if (this.phase === "rail") {
       const oldX = ball.x;
@@ -107,7 +124,7 @@ export class Pachinko {
       ball.x = BOARD_RIGHT - radius;
       ball.vx = -Math.abs(ball.vx) * 0.64;
     }
-    for (const peg of pegs) this.hitPeg(peg);
+    for (const peg of this.pegs) this.hitPeg(peg);
     for (let index = 1; index < VALUES.length; index++) {
       this.hitPeg({x: slotLeft(index), y: MOUTH, radius: 0.045, divider: true});
     }
@@ -190,7 +207,7 @@ export class Pachinko {
     ctx.drawImage(this.background, -size / 2, -size / 2);
     ctx.save();
     ctx.scale(pixels, pixels);
-    for (const peg of pegs) {
+    for (const peg of this.pegs) {
       if (!peg.flash && !peg.lit) continue;
       const y = -peg.y * cos - PEG_HEIGHT * sin;
       const color = peg.gold ? "255,192,88" : "146,247,214";
@@ -264,6 +281,11 @@ export class Pachinko {
       ctx.textBaseline = "middle";
       ctx.font = "bold 0.235px system-ui";
       ctx.fillStyle = index === 2 ? "#ffe4a3" : "#dbe0ce";
+      if (this.level === LEVELS[2] || (this.level === LEVELS[3] && index % 2 === 0)) {
+        const collected = this.collected.has(index);
+        disk(ctx, center, 2.67, 0.1, collected ? "#80e2ac" : this.level.color);
+        if (!collected) disk(ctx, center, 2.67, 0.069, "#283731");
+      }
       ctx.fillText(VALUES[index].toLocaleString("en-US"), center, 3.15);
       if (index > 0) {
         ctx.beginPath();
@@ -273,7 +295,7 @@ export class Pachinko {
       }
     }
 
-    for (const peg of pegs) {
+    for (const peg of this.pegs) {
       disk(ctx, peg.x + 0.047, floor(peg.y) + 0.035, peg.radius * 1.4, "#10140f84");
       const y = floor(peg.y) - PEG_HEIGHT * sin;
       const metal = ctx.createLinearGradient(peg.x - peg.radius, y - peg.radius,
