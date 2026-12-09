@@ -1,21 +1,25 @@
 "use strict";
 
 const voices = {
-  classic: {
-    pitch: 119, jitter: .29, opening: .34, body: 550, rasp: 1710,
-    pressure: .39, spit: .53, spacing: .105, scoop: .14, seconds: 1.18,
-    color: "#fb83a6", smoke: "255, 160, 186", word: "PFFFT!"
-  },
-  deep: {
-    pitch: 68, jitter: .37, opening: .27, body: 370, rasp: 1240,
-    pressure: .31, spit: .45, spacing: .15, scoop: .07, seconds: 1.47,
-    color: "#c4a9ff", smoke: "202, 175, 255", word: "BRRRP!"
-  },
-  squeaky: {
-    pitch: 238, jitter: .16, opening: .43, body: 940, rasp: 2370,
-    pressure: .51, spit: .29, spacing: .083, scoop: .67, seconds: .89,
-    color: "#d9ec98", smoke: "220, 238, 167", word: "PEEEP!"
-  }
+  classic: { color: "#fb83a6", smoke: "255, 160, 186", word: "PFFFT!" },
+  deep: { color: "#c4a9ff", smoke: "202, 175, 255", word: "BRRRP!" },
+  squeaky: { color: "#d9ec98", smoke: "220, 238, 167", word: "PEEEP!" }
+};
+// Timings in seconds within the recorded audio bank.
+const recordings = {
+  classic: [
+    { offset: 0, duration: .858, tap: .19, pauses: [.218] },
+    { offset: .876, duration: .948, tap: .19, pauses: [.21] },
+    { offset: 1.842, duration: .793, tap: .19, pauses: [.198] }
+  ],
+  deep: [
+    { offset: 2.653, duration: 1.392, tap: .23, pauses: [] },
+    { offset: 4.063, duration: 1.426, tap: .23, pauses: [.519, 1.057] }
+  ],
+  squeaky: [
+    { offset: 5.507, duration: .909, tap: .24, pauses: [.314, .633] },
+    { offset: 6.434, duration: 1.065, tap: .24, pauses: [.33, .753] }
+  ]
 };
 const storageKey = "whoopie-cushion-v1";
 const tau = 2 * Math.PI;
@@ -57,11 +61,47 @@ function saveSettings() {
 }
 
 let audioContext;
-let limiter;
 let master;
 let monitor;
 let samples;
+let recordingRequest;
+let decodingRecordings;
+let recordingBuffer;
 let playingVoice = null;
+const recentTakes = new Map();
+
+function chooseRecording(mode) {
+  const takes = recordings[mode];
+  const last = recentTakes.get(mode);
+  const index = last === undefined
+    ? Math.floor(Math.random() * takes.length)
+    : (last + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
+  recentTakes.set(mode, index);
+  return takes[index];
+}
+
+function downloadRecordings() {
+  recordingRequest ??= fetch("audio/recordings.wav").then(response => {
+    if (!response.ok) throw new Error("Recording download failed");
+    return response.arrayBuffer();
+  }).catch(error => {
+    recordingRequest = null;
+    throw error;
+  });
+  return recordingRequest;
+}
+
+function decodeRecordings() {
+  decodingRecordings ??= downloadRecordings()
+    .then(bytes => audioContext.decodeAudioData(bytes.slice(0)))
+    .then(buffer => { recordingBuffer = buffer; return buffer; })
+    .catch(error => {
+      decodingRecordings = null;
+      recordingRequest = null;
+      throw error;
+    });
+  return decodingRecordings;
+}
 
 function wakeAudio() {
   if (!settings.sound) return false;
@@ -70,18 +110,11 @@ function wakeAudio() {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error("Web Audio unavailable");
       audioContext = new Audio();
-      limiter = audioContext.createDynamicsCompressor();
-      limiter.threshold.value = -3.8;
-      limiter.knee.value = 2;
-      limiter.ratio.value = 8;
-      limiter.attack.value = .002;
-      limiter.release.value = .05;
       master = audioContext.createGain();
       master.gain.value = settings.volume / 100;
       monitor = audioContext.createAnalyser();
       monitor.fftSize = 256;
       samples = new Float32Array(monitor.fftSize);
-      limiter.connect(master);
       master.connect(monitor);
       monitor.connect(audioContext.destination);
     }
@@ -95,120 +128,79 @@ function wakeAudio() {
   }
 }
 
-function bandPass(rate, hz, q) {
-  const radians = tau * hz / rate;
-  const alpha = Math.sin(radians) / (2 * q);
-  const gain = alpha / (1 + alpha);
-  const feedback = 2 * Math.cos(radians) / (1 + alpha);
-  const damping = (1 - alpha) / (1 + alpha);
-  let delay1 = 0;
-  let delay2 = 0;
-  return input => {
-    const output = gain * input + delay1;
-    delay1 = feedback * output + delay2;
-    delay2 = -gain * input - damping * output;
-    return output;
-  };
-}
-
-function makeSound(voice) {
-  const rate = 32000;
-  const buffer = audioContext.createBuffer(1, Math.round(voice.seconds * rate), rate);
-  const output = buffer.getChannelData(0);
-  const pitch = voice.pitch * (.91 + Math.random() * .20);
-  const body = bandPass(rate, voice.body * (.93 + Math.random() * .14), 1.15);
-  const rasp = bandPass(rate, voice.rasp, .83);
-  let phase = 0;
-  let opening = voice.opening;
-  let flutter = 1;
-  let pulseStrength = 1;
-  let nextChuff = rate * .09;
-  let chuffStrength = 1;
-  let airFlow = 1;
-  let previousPulse = 0;
-  let airNoise = 0;
-  let low = 0;
-
-  for (let i = 0; i < output.length; i++) {
-    const time = i / rate;
-    const remaining = 1 - i / output.length;
-    if (i >= nextChuff) {
-      // Air escapes in uneven bursts, with more sputters as the cushion runs down.
-      const gap = Math.random();
-      chuffStrength = gap < .19 ? .23 + gap : .49 + gap * .50;
-      nextChuff = i + rate * voice.spacing * (.44 + Math.random() * 1.15) * (.74 + .26 * remaining);
-    }
-    airFlow += (chuffStrength - airFlow) * .006;
-
-    const scoop = 1 + voice.scoop * (time / .049) * Math.exp(1 - time / .049);
-    const speed = pitch * (1 - voice.pressure * (1 - remaining)) * flutter * scoop;
-    phase += speed / rate;
-    if (phase >= 1) {
-      phase -= 1;
-      flutter = 1 + (Math.random() * 2 - 1) * voice.jitter;
-      opening = voice.opening * (.65 + Math.random() * .74);
-      pulseStrength = .55 + Math.random() * .53;
-    }
-
-    // An asymmetric pulse sounds like a lip opening and snapping shut under pressure.
-    const lip = phase / opening;
-    const pulse = lip < 1 ? Math.sin(Math.PI * lip) * (1.30 - .64 * lip) * pulseStrength : 0;
-    const snap = clamp((pulse - previousPulse) * (rate / speed) * .16, -2.3, 2.3);
-    previousPulse = pulse;
-    const white = Math.random() * 2 - 1;
-    airNoise += (white - airNoise) * .24;
-    const breath = (airNoise + .29 * white) * voice.spit * (.45 + .75 * pulse);
-    const onset = Math.exp(-time * 37);
-    const buzz = body(pulse + .40 * snap + 1.3 * breath);
-    const crackle = rasp(.24 * snap + breath * (1.35 + onset * 1.8));
-    const mix = .38 * pulse + 1.91 * buzz + 1.55 * crackle;
-    low += (mix - low) * .012;
-
-    const attack = Math.min(1, time / .004);
-    const tail = Math.min(1, remaining * 11);
-    const envelope = attack * tail * remaining ** .30 * airFlow;
-    output[i] = .91 * Math.tanh(2.85 * (mix - low) * envelope);
-  }
-  return buffer;
-}
-
 function stopVoice(utterance, releaseSeconds, immediate = false) {
   if (!utterance || utterance.ended) return;
+  utterance.release = { seconds: releaseSeconds, time: performance.now() };
+  if (immediate) {
+    utterance.ended = true;
+    if (playingVoice === utterance) playingVoice = null;
+  }
+  if (!utterance.source) return;
+
   const now = audioContext.currentTime;
-  const played = now - utterance.start;
-  const waitedForGesture = releaseSeconds - played > .085;
-  // Let even a quick tap play the initial burst before the release ramp.
-  const pressLength = waitedForGesture ? Math.max(.164, releaseSeconds) : .164;
-  const fadeAt = immediate ? now : Math.max(now, utterance.start + pressLength);
-  const fadeSpeed = immediate ? .008 : .025;
-  utterance.gain.gain.cancelScheduledValues(now);
-  utterance.gain.gain.setTargetAtTime(0, fadeAt, fadeSpeed);
-  utterance.source.stop(fadeAt + fadeSpeed * 5);
+  const { clip, start, gain, source } = utterance;
+  let fadeAt = now;
+  const fadeSpeed = immediate ? .003 : .009;
+  if (!immediate) {
+    // Finish the first burst on a tap, then favor a natural pause on release.
+    const played = Math.max(0, now - start);
+    const minimum = Math.max(played, releaseSeconds, clip.tap);
+    const pause = clip.pauses.find(time => time >= minimum && time - minimum <= .105);
+    fadeAt = start + (pause ?? minimum);
+    if (fadeAt + .045 >= start + clip.duration) return;
+  }
+  gain.gain.cancelScheduledValues(now);
+  gain.gain.setTargetAtTime(0, fadeAt, fadeSpeed);
+  source.stop(fadeAt + fadeSpeed * 5);
 }
 
-function startVoice(voice) {
-  if (!wakeAudio()) return null;
-  try {
-    stopVoice(playingVoice, 0, true);
-    const source = audioContext.createBufferSource();
-    const gain = audioContext.createGain();
-    source.buffer = makeSound(voice);
-    source.connect(gain).connect(limiter);
-    const utterance = { source, gain, start: audioContext.currentTime, ended: false };
-    playingVoice = utterance;
-    source.addEventListener("ended", () => {
-      utterance.ended = true;
-      if (playingVoice === utterance) playingVoice = null;
-      source.disconnect();
-      gain.disconnect();
-    }, { once: true });
-    source.start();
-    audioError.hidden = true;
-    return utterance;
-  } catch {
-    audioError.hidden = false;
-    return null;
+function playRecording(utterance, buffer) {
+  if (playingVoice !== utterance || utterance.ended || !settings.sound) return;
+  if (utterance.release && performance.now() - utterance.release.time > 900) {
+    playingVoice = null;
+    return;
   }
+
+  const source = audioContext.createBufferSource();
+  const gain = audioContext.createGain();
+  source.buffer = buffer;
+  source.connect(gain).connect(master);
+  const start = Math.max(audioContext.currentTime, utterance.startAfter);
+  source.addEventListener("ended", () => {
+    utterance.ended = true;
+    if (playingVoice === utterance) playingVoice = null;
+    source.disconnect();
+    gain.disconnect();
+    requestFrame();
+  }, { once: true });
+  source.start(start, utterance.clip.offset, utterance.clip.duration);
+  Object.assign(utterance, { source, gain, start });
+  if (utterance.release) stopVoice(utterance, utterance.release.seconds);
+  audioError.hidden = true;
+  requestFrame();
+}
+
+function startVoice(clip) {
+  if (!wakeAudio()) return null;
+  const startAfter = audioContext.currentTime + (playingVoice?.source ? .016 : 0);
+  stopVoice(playingVoice, 0, true);
+  const utterance = { clip, startAfter, source: null, release: null, ended: false };
+  playingVoice = utterance;
+  const fail = () => {
+    if (playingVoice !== utterance) return;
+    stopVoice(utterance, 0, true);
+    audioError.hidden = false;
+  };
+  if (recordingBuffer) {
+    try {
+      playRecording(utterance, recordingBuffer);
+    } catch {
+      fail();
+    }
+  } else {
+    decodeRecordings().then(buffer => playRecording(utterance, buffer)).catch(fail);
+  }
+  return utterance;
 }
 
 function renderSettings() {
@@ -383,7 +375,7 @@ function drawPuffs(now) {
 }
 
 function drawWaveform() {
-  const sounding = playingVoice && audioContext.state === "running" && settings.sound && settings.volume > 0;
+  const sounding = playingVoice?.source && audioContext.state === "running" && settings.sound && settings.volume > 0;
   if (sounding) monitor.getFloatTimeDomainData(samples);
   const stride = 25;
   waveBars.forEach((bar, i) => {
@@ -419,7 +411,7 @@ function updateAir(state) {
 }
 
 function pressAmount(elapsed, press) {
-  const progress = clamp(elapsed / (press.voice.seconds * 1000), 0, 1);
+  const progress = clamp(elapsed / (press.clip.duration * 1000), 0, 1);
   const amount = .77 * progress ** .48 + .23 * Math.min(1, elapsed / 180);
   return clamp(press.initial + (1 - press.initial) * amount, 0, 1);
 }
@@ -436,8 +428,8 @@ function render(now) {
   if (press) {
     tilt = press.tilt;
     const elapsed = Math.max(0, now - press.start);
-    const airTime = press.voice.seconds * 1000;
-    const release = press.end === null ? Infinity : Math.max(press.start + 124, press.end);
+    const airTime = press.clip.duration * 1000;
+    const release = press.end === null ? Infinity : Math.max(press.start + press.clip.tap * 1000, press.end);
     const beganRefill = now >= release;
     if (beganRefill) {
       const dt = (now - release) / 1000;
@@ -473,18 +465,19 @@ function render(now) {
   updateAir(state);
   drawWaveform();
 
-  if (stillMoving || particles.length) requestFrame();
+  if (stillMoving || particles.length || (playingVoice?.source && audioContext.state === "running")) requestFrame();
 }
 
 function begin(source, id, x = 0) {
   if (squeeze && squeeze.end === null) return false;
   const now = performance.now();
   const voice = voices[settings.mode];
+  const clip = chooseRecording(settings.mode);
   squeeze = {
-    source, id, voice, start: now, end: null, nextPuff: now,
+    source, id, voice, clip, start: now, end: null, nextPuff: now,
     tilt: reduceMotion.matches ? 0 : x,
     initial: Math.max(0, compression),
-    utterance: startVoice(voice)
+    utterance: startVoice(clip)
   };
   callout.textContent = voice.word;
   callout.style.setProperty("--burst-color", voice.color);
@@ -569,3 +562,5 @@ volumeInput.addEventListener("input", () => {
 volumeInput.addEventListener("change", saveSettings);
 renderSettings();
 requestFrame();
+
+if (settings.sound) downloadRecordings().catch(() => {});
