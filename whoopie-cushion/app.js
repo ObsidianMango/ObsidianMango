@@ -5,20 +5,61 @@ const voices = {
   deep: { color: "#c4a9ff", smoke: "202, 175, 255", word: "BRRRP!" },
   squeaky: { color: "#d9ec98", smoke: "220, 238, 167", word: "PEEEP!" }
 };
-// Timings in seconds within the recorded audio bank.
+// Timings in seconds in the decoded audio bank.
 const recordings = {
   classic: [
-    { offset: 0, duration: .858, tap: .19, pauses: [.218] },
-    { offset: .876, duration: .948, tap: .19, pauses: [.21] },
-    { offset: 1.842, duration: .793, tap: .19, pauses: [.198] }
+    { offset: 0.0, duration: 0.837, tap: 0.21, pauses: [0.21] },
+    { offset: 0.893, duration: 0.98391, tap: 0.19128, pauses: [0.19128] },
+    { offset: 1.93291, duration: 1.08997, tap: 0.19622, pauses: [0.19622, 0.71622] },
+    { offset: 3.07888, duration: 0.84894, tap: 0.16444, pauses: [0.16444] },
+    { offset: 3.98381, duration: 0.95194, tap: 0.318, pauses: [0.16, 0.35834] },
+    { offset: 4.99175, duration: 1.03703, tap: 0.1265, pauses: [0.1265] },
+    { offset: 6.08478, duration: 1.16172, tap: 0.244, pauses: [0.64341] },
+    { offset: 7.3025, duration: 1.086, tap: 0.43, pauses: [0.28266, 0.51303] },
+    { offset: 8.4445, duration: 1.04559, tap: 0.37694, pauses: [0.37694] },
+    { offset: 9.54609, duration: 1.33712, tap: 0.287, pauses: [] },
+    { offset: 10.93922, duration: 0.86834, tap: 0.19347, pauses: [0.19347] },
+    { offset: 11.86356, duration: 0.76403, tap: 0.291, pauses: [0.09794, 0.36434] },
+    { offset: 12.68359, duration: 0.82656, tap: 0.27575, pauses: [0.27575] },
+    { offset: 13.56616, duration: 0.79078, tap: 0.14847, pauses: [0.14847] },
+    { offset: 14.41294, duration: 0.88009, tap: 0.304, pauses: [0.45909] },
+    { offset: 15.34903, duration: 0.96534, tap: 0.28675, pauses: [0.28675, 0.6445] }
   ],
   deep: [
-    { offset: 2.653, duration: 1.392, tap: .23, pauses: [] },
-    { offset: 4.063, duration: 1.426, tap: .23, pauses: [.519, 1.057] }
+    { offset: 16.37037, duration: 1.65906, tap: 0.278, pauses: [] },
+    { offset: 18.08544, duration: 1.60681, tap: 0.325, pauses: [0.60909, 1.24463] },
+    { offset: 19.74825, duration: 0.84306, tap: 0.355, pauses: [0.59122] },
+    { offset: 20.64731, duration: 1.00753, tap: 0.18831, pauses: [0.18831, 0.78984] },
+    { offset: 21.71084, duration: 1.61706, tap: 0.259, pauses: [0.61531] },
+    { offset: 23.38391, duration: 2.02209, tap: 0.376, pauses: [] },
+    { offset: 25.462, duration: 1.84466, tap: 0.436, pauses: [1.51238] },
+    { offset: 27.36266, duration: 1.22869, tap: 0.51956, pauses: [0.51956] },
+    { offset: 28.64734, duration: 0.99444, tap: 0.226, pauses: [0.72859] },
+    { offset: 29.69778, duration: 1.23953, tap: 0.352, pauses: [0.54878] },
+    { offset: 30.99331, duration: 1.28609, tap: 0.386, pauses: [0.21522, 0.477] },
+    { offset: 32.33541, duration: 1.41813, tap: 0.29013, pauses: [0.29013] },
+    { offset: 33.80953, duration: 0.91606, tap: 0.418, pauses: [0.45216] },
+    { offset: 34.78159, duration: 0.93625, tap: 0.293, pauses: [0.125, 0.38834] },
+    { offset: 35.77384, duration: 1.28313, tap: 0.268, pauses: [0.82475] },
+    { offset: 37.11297, duration: 1.46566, tap: 0.312, pauses: [1.08606] }
   ],
   squeaky: [
-    { offset: 5.507, duration: .909, tap: .24, pauses: [.314, .633] },
-    { offset: 6.434, duration: 1.065, tap: .24, pauses: [.33, .753] }
+    { offset: 38.63462, duration: 0.79769, tap: 0.301, pauses: [0.301, 0.57084] },
+    { offset: 39.48831, duration: 0.83703, tap: 0.177, pauses: [0.177, 0.48691] },
+    { offset: 40.38134, duration: 0.69225, tap: 0.246, pauses: [] },
+    { offset: 41.12959, duration: 0.95809, tap: 0.296, pauses: [0.67225] },
+    { offset: 42.14369, duration: 1.00472, tap: 0.33863, pauses: [0.33863] },
+    { offset: 43.20441, duration: 0.84222, tap: 0.21019, pauses: [0.21019] },
+    { offset: 44.10263, duration: 0.77931, tap: 0.341, pauses: [0.15753, 0.40763] },
+    { offset: 44.93794, duration: 1.05159, tap: 0.24125, pauses: [0.24125, 0.77059] },
+    { offset: 46.04553, duration: 1.17116, tap: 0.326, pauses: [0.919] },
+    { offset: 47.27269, duration: 1.02906, tap: 0.405, pauses: [0.16775, 0.49006] },
+    { offset: 48.35775, duration: 0.83269, tap: 0.247, pauses: [0.15369] },
+    { offset: 49.24644, duration: 0.89081, tap: 0.11475, pauses: [0.11475] },
+    { offset: 50.19325, duration: 0.83125, tap: 0.19719, pauses: [0.19719, 0.55384] },
+    { offset: 51.0805, duration: 0.91438, tap: 0.22662, pauses: [0.22662] },
+    { offset: 52.05087, duration: 1.11919, tap: 0.27872, pauses: [0.27872] },
+    { offset: 53.22606, duration: 1.14678, tap: 0.303, pauses: [0.13359, 0.39228] }
   ]
 };
 const storageKey = "whoopie-cushion-v1";
@@ -68,20 +109,36 @@ let recordingRequest;
 let decodingRecordings;
 let recordingBuffer;
 let playingVoice = null;
-const recentTakes = new Map();
+const takePools = new Map();
 
 function chooseRecording(mode) {
   const takes = recordings[mode];
-  const last = recentTakes.get(mode);
-  const index = last === undefined
-    ? Math.floor(Math.random() * takes.length)
-    : (last + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
-  recentTakes.set(mode, index);
-  return takes[index];
+  const pool = takePools.get(mode) ?? { remaining: [], recent: [] };
+  if (!pool.remaining.length) pool.remaining = [...takes];
+
+  // Play every take before reusing one. Keep recent takes out of the next round's opening.
+  const fresh = pool.remaining.filter(take => !pool.recent.includes(take));
+  const choices = fresh.length ? fresh : pool.remaining;
+  const take = choices[Math.floor(Math.random() * choices.length)];
+  pool.remaining.splice(pool.remaining.indexOf(take), 1);
+  pool.recent.push(take);
+  if (pool.recent.length > 6) pool.recent.shift();
+  takePools.set(mode, pool);
+
+  const semitones = Math.random() * 5 - 2.5;
+  const rate = 2 ** (semitones / 12);
+  return {
+    offset: take.offset,
+    sourceDuration: take.duration,
+    duration: take.duration / rate,
+    tap: take.tap / rate,
+    pauses: take.pauses.map(pause => pause / rate),
+    rate
+  };
 }
 
 function downloadRecordings() {
-  recordingRequest ??= fetch("audio/recordings.wav").then(response => {
+  recordingRequest ??= fetch("audio/takes.mp3").then(response => {
     if (!response.ok) throw new Error("Recording download failed");
     return response.arrayBuffer();
   }).catch(error => {
@@ -142,7 +199,7 @@ function stopVoice(utterance, releaseSeconds, immediate = false) {
   let fadeAt = now;
   const fadeSpeed = immediate ? .003 : .009;
   if (!immediate) {
-    // Finish the first burst on a tap, then favor a natural pause on release.
+    // Give each take time to finish its opening on a tap and favor a natural pause on release.
     const played = Math.max(0, now - start);
     const minimum = Math.max(played, releaseSeconds, clip.tap);
     const pause = clip.pauses.find(time => time >= minimum && time - minimum <= .105);
@@ -164,6 +221,7 @@ function playRecording(utterance, buffer) {
   const source = audioContext.createBufferSource();
   const gain = audioContext.createGain();
   source.buffer = buffer;
+  source.playbackRate.value = utterance.clip.rate;
   source.connect(gain).connect(master);
   const start = Math.max(audioContext.currentTime, utterance.startAfter);
   source.addEventListener("ended", () => {
@@ -173,7 +231,7 @@ function playRecording(utterance, buffer) {
     gain.disconnect();
     requestFrame();
   }, { once: true });
-  source.start(start, utterance.clip.offset, utterance.clip.duration);
+  source.start(start, utterance.clip.offset, utterance.clip.sourceDuration);
   Object.assign(utterance, { source, gain, start });
   if (utterance.release) stopVoice(utterance, utterance.release.seconds);
   audioError.hidden = true;
