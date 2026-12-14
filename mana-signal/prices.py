@@ -19,9 +19,61 @@ with download('AllPrices.json') as f:
             rows=[[d,series[d]] for d in sorted(series)[-35:] if series[d] and series[d]>0]
             if rows: buckets[sid[:2]].setdefault(sid,{})[finish]=rows
 assert len(buckets)==256
+# Read the last published snapshot before writing. Fail closed if unavailable.
+subprocess.run(['git','fetch','--depth=1','origin','refs/heads/mana-prices'],check=True)
 for k,v in buckets.items():
+    old=json.loads(subprocess.check_output(['git','show','FETCH_HEAD:'+k+'.json']))
+    for sid,finishes in old.items():
+        for f,rows in finishes.items():
+            target=v.setdefault(sid,{})
+            merged=dict(rows)
+            merged.update(target.get(f,[]))
+            target[f]=sorted(merged.items())
     (out/(k+'.json')).write_text(json.dumps(v,separators=(',',':')))
-
+def analytics(series,names,date):
+    moves=collections.defaultdict(list)
+    sets=collections.defaultdict(list)
+    scans=collections.defaultdict(list)
+    for sid,f,rows in series:
+        if rows[-1][0]!=date or len(rows)<2: continue
+        n,s,num=names[sid]
+        recent=rows[-400:]
+        for (d0,p0),(d1,p1) in zip(recent,recent[1:]):
+            if min(p0,p1)>=2 and (datetime.date.fromisoformat(d1)-datetime.date.fromisoformat(d0)).days==1:
+                moves[d1].append(max(-.25,min(.25,p1/p0-1)))
+        if len(rows)<31 or rows[-1][1]<2: continue
+        data=dict(rows[-31:])
+        if (datetime.date.fromisoformat(date)-datetime.date.fromisoformat(rows[-31][0])).days!=30: continue
+        line=list(data.values())
+        p=line[-1]
+        old=line[-8]
+        if old<2: continue
+        sets[s].append(p/old-1)
+        a=dict(id=sid,n=n,s=s,num=num,f=f,p=p,old=old,line=line)
+        if p>max(line[:-1])*1.02: scans['Breakouts'].append((p/max(line[:-1]),a))
+        if p<min(line[:-1])*.98: scans['New lows'].append((min(line[:-1])/p,a))
+        if p>=50: scans['High value'].append((abs(p-old),a))
+        changes=[y-x for x,y in zip(line[-15:],line[-14:])]
+        total=sum(map(abs,changes))
+        if total:
+            rsi=100*sum(max(x,0) for x in changes)/total
+            if rsi<30 and p<old: scans['Oversold'].append((1-p/old,a))
+    def leaders(items):
+        seen=set()
+        for _,a in sorted(items,key=lambda x:-x[0]):
+            if a['n'] in seen: continue
+            yield a
+            seen.add(a['n'])
+            if len(seen)==20: break
+    import statistics
+    index=[]
+    value=100
+    for d,returns in sorted(moves.items()):
+        if len(returns)<500: continue
+        value*=1+statistics.mean(returns)
+        index.append([d,round(value,5)])
+    return dict(index=index,scans={k:list(leaders(v)) for k,v in scans.items()},
+                sets=sorted([[s,round(statistics.mean(max(-.25,min(.25,x)) for x in v)*100,2),len(v)] for s,v in sets.items() if len(v)>=50],key=lambda x:-x[1])[:8])
 # Use the most common last quote date so a single early update cannot skew rankings.
 def market(buckets, names):
     series = [(sid, finish, rows) for bucket in buckets.values()
@@ -35,11 +87,11 @@ def market(buckets, names):
         for sid,finish,rows in series:
             if rows[-1][0]!=date: continue
             now = rows[-1][1]
-            old = dict(rows).get(prior,0)
+            old = dict(rows[-35:]).get(prior,0)
             if min(now,old)<2: continue
             quotes.append(dict(id=sid, f=finish, n=names[sid][0], s=names[sid][1],
                                num=names[sid][2], p=now, old=old,
-                               line=[p for d,p in rows if d>=prior]))
+                               line=[p for d,p in rows[-35:] if d>=prior]))
         up=sum(q['p']>q['old'] for q in quotes)
         down=sum(q['p']<q['old'] for q in quotes)
         leaders={}
@@ -54,6 +106,7 @@ def market(buckets, names):
                     seen.add(q['n'])
                     leaders[q['id']+q['f']]=q
         result['windows'][days]=dict(up=up,down=down,total=len(quotes),cards=list(leaders.values()))
+    result.update(analytics(series,names,date))
     return result
 
 csv.field_size_limit(10000000)
