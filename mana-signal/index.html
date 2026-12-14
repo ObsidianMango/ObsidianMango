@@ -1,0 +1,90 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Mana Signal • MTG</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:30px 18px;max-width:630px;background:radial-gradient(ellipse at top right,#193838,transparent 55%),#0a1115;color:#f4f6ee;font:16px system-ui;min-height:100vh}header,.row,form{display:flex;align-items:center;gap:10px}header{font-weight:800;font-size:23px;letter-spacing:-1px;margin-bottom:24px}b,header span,a{color:#8af1bd}small,footer,summary{color:#9cb3b7;font-size:13px;line-height:1.55}header small{margin-left:auto;letter-spacing:2px;font-size:10px}input,button,select{font:inherit;border-radius:13px;border:1px solid #30454a;padding:13px;background:#142127;color:inherit;min-width:0}input,select{flex:1}button{cursor:pointer}form button{background:#95efbb;color:#09251c;font-weight:750}#quick button{font-size:13px;padding:7px 11px;border-radius:22px;margin:10px 6px 0 0}article{margin:22px 0;background:#101d23;border:1px solid #293c42;border-radius:22px;padding:18px}img{width:29%;border-radius:7%;box-shadow:0 6px 18px #0006}h2{font-size:clamp(18px,4vw,25px);line-height:1.12;margin:4px 0 10px}#edition{width:100%;margin-top:16px}#finish{display:flex;gap:8px;margin:9px 0 18px}#finish button{flex:1;padding:8px;font-size:14px}button.active{border-color:#85ecbf;color:#85ecbf;background:#153730}strong{font-size:32px;letter-spacing:-1px}#tag{margin-left:auto;background:#ffffff0b;border-radius:10px;padding:8px 13px;font-weight:800}p{line-height:1.5;font-size:15px}svg{width:100%;display:block;margin-top:15px}.stats{display:flex;justify-content:space-between;margin:15px 0;border-top:1px solid #30454a;padding-top:12px}summary{cursor:pointer}footer{margin-top:22px}#msg{color:#ffd697}
+</style>
+<header><span>◈</span> Mana Signal <small>MTG / USD</small></header>
+<form><input id=q aria-label="Card name" placeholder="Search a Magic card…" required list=names autocomplete=off><datalist id=names></datalist><button>Analyze</button></form>
+<div id=quick></div><p id=msg role=status></p>
+<article hidden><div class=row><img alt="" id=art><div><small id=setname></small><h2></h2><a id=detail target=_blank>View on Scryfall ↗</a></div></div>
+<select id=edition aria-label=Printing></select><div id=finish></div>
+<div class=row><strong id=price></strong><div id=tag></div></div>
+<p id=why></p><div id=chart></div><small id=source></small><details style="margin-top:16px"><summary>Use your own price history</summary><form id=manual style="display:grid;grid-template-columns:repeat(3,1fr);margin-top:10px;gap:5px"><input required type=number min=.01 step=.01 placeholder="30d ago" aria-label="30 days ago"><input required type=number min=.01 step=.01 placeholder="7d ago" aria-label="7 days ago"><input required type=number min=.01 step=.01 placeholder="Today" aria-label="Today"><button style="grid-column:1/-1">Analyze my prices</button></form></details></article>
+<footer><details><summary>How the call works</summary><p>Sell if the price fell at least 5% this week and 8% this month, or if a 25% monthly jump has started reversing by 3% or more this week. Otherwise keep. Watch means insufficient recent history. Comparisons use the nearest quote within two days.</p><p>These are momentum rules for spare cards. Check condition, fees and recent sales before selling. Retail quotes don’t guarantee a payout.</p></details>
+<p><a href="https://mtgjson.com">MTGJSON</a> · TCGplayer retail · <a href="https://scryfall.com">Scryfall</a></p>Unofficial fan content. Magic cards © Wizards of the Coast.</footer>
+<script>
+const $=s=>document.querySelector(s), put=(s,t)=>$(s).textContent=t, money=x=>'$'+Number(x).toFixed(2), day=86400000
+let cards=[],seq=0,timer,request
+const cache=new Map()
+async function get(url){
+ const r=await fetch(url,{signal:AbortSignal.timeout(15000)})
+ if(!r.ok)throw Error(r.status)
+ return r.json()
+}
+function button(parent,label,fn,active=false){
+ let b=document.createElement('button');b.textContent=label;b.onclick=fn;if(active)b.className='active';$(parent).append(b)
+}
+$('#q').oninput=()=>{
+ clearTimeout(timer);let v=$('#q').value.trim()
+ if(v.length>2)timer=setTimeout(async()=>{
+ try{let a=await get('https://api.scryfall.com/cards/autocomplete?q='+encodeURIComponent(v))
+ if($('#q').value.trim()===v)$('#names').replaceChildren(...a.data.map(n=>new Option(n,n)))}catch{}
+ },350)
+}
+async function search(name){
+ let id=++seq;clearTimeout(timer);$('article').hidden=true;put('#msg','Finding printings…')
+ try{
+ let card=await get('https://api.scryfall.com/cards/named?fuzzy='+encodeURIComponent(name))
+ let url='https://api.scryfall.com/cards/search?unique=prints&order=released&dir=desc&q='+encodeURIComponent('oracleid:'+card.oracle_id+' game:paper lang:en'),list=[]
+ while(url&&id===seq){await new Promise(r=>setTimeout(r,120));let result=await get(url);list.push(...result.data);url=result.next_page}
+ if(id!==seq)return
+ cards=list;put('#msg','');$('article').hidden=false
+ $('#edition').replaceChildren(...cards.map((c,i)=>new Option(c.set.toUpperCase()+' #'+c.collector_number+' · '+c.set_name,i)))
+ let pick=cards.findIndex(c=>c.id===card.id)
+ $('#edition').selectedIndex=pick<0?0:pick
+ show()
+ }catch(e){if(id===seq)put('#msg',e.message==='404'?'No matching paper card. Try its full name.':'Scryfall unavailable. Please retry.')}
+}
+$('#manual').onsubmit=e=>{
+ e.preventDefault();++seq
+ render([...$('#manual').querySelectorAll('input')].map((el,i)=>[new Date(Date.now()-[30,7,0][i]*day).toISOString().slice(0,10),Number(el.value)]),true)
+}
+function show(f){
+ $('#manual').reset()
+ let c=cards[$('#edition').selectedIndex],id=++seq
+ f=f||c.finishes[0]
+ $('#art').src=(c.image_uris||c.card_faces[0].image_uris).normal
+ put('h2',c.name);put('#setname',c.set.toUpperCase()+' • #'+c.collector_number);$('#detail').href=c.scryfall_uri
+ put('#finish','');for(let t of c.finishes)button('#finish',({nonfoil:'Regular',foil:'Foil',etched:'Etched'})[t]||t,()=>show(t),f===t)
+ let p=c.prices[{nonfoil:'usd',foil:'usd_foil',etched:'usd_etched'}[f]]
+ put('#price',p?money(p):'—');put('#source',p?'Scryfall USD estimate':'No current quote');put('#tag','WATCH');$('#tag').style.color='#ffd697';put('#chart','');put('#why','Checking price history…')
+ let key=c.id.slice(0,2)
+ if(!cache.has(key))cache.set(key,get('https://raw.githubusercontent.com/ObsidianMango/ObsidianMango/mana-prices/'+key+'.json'))
+ cache.get(key).then(data=>{
+ if(id!==seq)return
+ const rows=data[c.id]?.[f==='nonfoil'?'normal':f]
+ if(!rows?.length){put('#why','No history for this finish. Check the selected printing.');return}
+ render(rows)
+ }).catch(()=>{cache.delete(key);if(id===seq)put('#why','History feed unavailable. Retry shortly. No trend call yet.')})
+}
+function render(rows,manual=false){
+ let [date,p]=rows.at(-1),end=Date.parse(date)
+ function change(n){
+ let dist=r=>Math.abs((end-Date.parse(r[0]))/day-n),r=rows.reduce((a,b)=>dist(a)<dist(b)?a:b)
+ return dist(r)<=2?Math.round(1000000*(p-r[1])/r[1])/10000:null
+ }
+ let w=change(7),m=change(30),stale=Date.now()-end>4*day,thin=!manual&&rows.length<20||w==null||m==null
+ let drop=w<=-5&&m<=-8,peak=m>=25&&w<=-3
+ let tag=stale||thin?'WATCH':drop||peak?'SELL':'KEEP',color={KEEP:'#8af1bd',SELL:'#ff9279',WATCH:'#ffd697'}[tag]
+ put('#price',money(p));put('#tag',tag);$('#tag').style.color=color
+ put('#why',stale?'History is out of date.':thin?'Too few recent quotes to make a call.':drop?'Both weekly and monthly prices are sliding. Consider selling spare copies.':peak?'A sharp monthly gain is reversing. Consider taking profits.':w>0&&m>0?'Prices are rising across both periods. Hold for now.':'No strong sell signal. Hold and check again next week.')
+ put('#source',manual?'Your three price points':'TCGplayer retail through '+date+' · '+rows.length+' quotes')
+ let vals=rows.map(r=>r[1]),lo=Math.min(...vals),hi=Math.max(...vals),start=Date.parse(rows[0][0])
+ let pts=rows.map(([d,v])=>[3+314*(Date.parse(d)-start)/(end-start||1),hi===lo?55:103-96*(v-lo)/(hi-lo)]).join(' ')
+ let pct=x=>x==null?'—':(x>0?'+':'')+x.toFixed(1)+'%'
+ $('#chart').innerHTML='<svg viewBox="0 0 320 110" aria-label="Price history"><path d="M0 7H320M0 55H320M0 103H320" stroke="#2a3c42"/><polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="2.6" stroke-linejoin="round"/></svg><div class=stats>'+[['7 days',pct(w)],['30 days',pct(m)],['Range',money(lo)+'–'+money(hi)]].map(([a,b])=>'<div><small>'+a+'</small><br>'+b+'</div>').join('')+'</div>'
+}
+$('#edition').onchange=()=>show()
+$('form').onsubmit=e=>{e.preventDefault();search($('#q').value.trim())}
+for(let [label,n] of [['Mothman','The Wise Mothman'],['Ghalta','Ghalta, Primal Hunger'],['Mindcrank','Mindcrank']])button('#quick',label,()=>{$('#q').value=n;search(n)})
+search('The Wise Mothman')
+</script></html>
