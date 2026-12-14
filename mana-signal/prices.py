@@ -1,4 +1,5 @@
-import csv, gzip, json, io, subprocess, pathlib, datetime, collections
+import csv, gzip, json, subprocess, pathlib, datetime, collections
+from functools import lru_cache
 out=pathlib.Path('prices')
 out.mkdir(exist_ok=True)
 def download(path):
@@ -16,7 +17,8 @@ with download('AllPrices.json') as f:
         retail=record.get('paper',{}).get('tcgplayer',{}).get('retail',{})
         for finish,series in retail.items():
             if not series: continue
-            rows=[[d,series[d]] for d in sorted(series)[-35:] if series[d] and series[d]>0]
+            # Keep MTGJSON's full history when seeding and updating the archive.
+            rows = [[date, price] for date, price in sorted(series.items()) if price and price > 0]
             if rows: buckets[sid[:2]].setdefault(sid,{})[finish]=rows
 assert len(buckets)==256
 # Read the last published snapshot before writing. Fail closed if unavailable.
@@ -30,18 +32,23 @@ for k,v in buckets.items():
             merged.update(target.get(f,[]))
             target[f]=sorted(merged.items())
     (out/(k+'.json')).write_text(json.dumps(v,separators=(',',':')))
+@lru_cache(maxsize=2048)
+def quote_day(date):
+    return datetime.date.fromisoformat(date).toordinal()
+
+
 def analytics(series,names,date):
     moves=collections.defaultdict(list)
     sets=collections.defaultdict(list)
     scans=collections.defaultdict(list)
     for sid,f,rows in series:
-        if rows[-1][0]!=date or len(rows)<2: continue
-        n,s,num=names[sid]
         recent=rows[-400:]
         for (d0,p0),(d1,p1) in zip(recent,recent[1:]):
-            if min(p0,p1)>=2 and (datetime.date.fromisoformat(d1)-datetime.date.fromisoformat(d0)).days==1:
+            # Historical returns use quotes available on each date.
+            if d1 <= date and min(p0,p1) >= 2 and quote_day(d1)-quote_day(d0) == 1:
                 moves[d1].append(max(-.25,min(.25,p1/p0-1)))
-        if len(rows)<31 or rows[-1][1]<2: continue
+        if rows[-1][0] != date or len(rows) < 31 or rows[-1][1] < 2: continue
+        n,s,num=names[sid]
         data=dict(rows[-31:])
         if (datetime.date.fromisoformat(date)-datetime.date.fromisoformat(rows[-31][0])).days!=30: continue
         line=list(data.values())
