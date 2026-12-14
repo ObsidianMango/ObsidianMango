@@ -186,3 +186,13 @@ for prefix, cards in snapshots.items():
     (out / ('trade-' + prefix + '.json')).write_text(
         json.dumps({'date': board['date'], 'cards': cards}, separators=(',', ':'))
     )
+
+# Large collections can value holdings without loading hundreds of history files.
+latest_quotes = collections.defaultdict(dict)
+for prefix, bucket in buckets.items():
+    for printing, by_finish in bucket.items():
+        latest_quotes[prefix[0]][printing] = {
+            finish: rows[-1] for finish, rows in by_finish.items() if rows and finish in finishes
+        }
+for prefix, quotes in latest_quotes.items():
+    (out / ('latest-' + prefix + '.json')).write_text(json.dumps(quotes, separators=(',', ':')))

@@ -223,10 +223,45 @@ article { max-width: 840px; }
   #list .ticker, .market-columns { grid-template-columns: 30px minmax(0, 1fr) 52px 55px; }
   .market-columns span:first-child { grid-column: 1 / 3; }
 }
+.quote-context { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:6px; }
+.quote-context button { padding:6px 0; border:0; background:transparent; color:#9bd9ff; font-size:12px; text-align:left; }
+.quote-context button:empty, .quote-context:has(button:empty + button:empty) { display:none; }
+#printingRanges { padding-top:10px; }
+#printingStats { margin:4px 0; font-size:14px; font-weight:600; }
+#printingTable { border-collapse:collapse; width:100%; margin:9px 0 4px; font-size:13px; font-variant-numeric:tabular-nums; }
+#printingTable td, #printingTable th { padding:8px 5px; border-bottom:1px solid var(--edge); text-align:right; }
+#printingTable td:first-child, #printingTable th:first-child { text-align:left; }
+#printingTable thead { color:var(--muted); }
+#printingTable button, #printingMore button, #useCash, #clearImport, #morePositions button { padding:6px 8px; font-size:12px; }
+#printingMore { margin:8px 0; }
+#printingNote { margin:4px 0; color:#9bd9ff; font-size:13px; }
+#cashReference { background:#0b1420; border:1px solid var(--edge); border-radius:9px; padding:10px 12px; margin:9px 0; }
+#cashReference .row { justify-content:space-between; flex-wrap:wrap; }
+#cashPrice { font-size:19px; }
+#cashReference small { display:block; }
+#cashReference a { font-size:12px; }
+#importPanel label { display:block; color:var(--muted); font-size:13px; }
+#importPanel input[type=file] { font-size:13px;padding:6px; }
+#importPanel p { margin:8px 0; }
+#importPanel summary { color:#d8e4f1; font-weight:600; font-size:14px; }
+#importPanel button { padding:8px 10px; font-size:13px; }
+#importPanel .row { flex-wrap:wrap; }
+#importIssues { max-height:185px; overflow:auto; white-space:pre-wrap; color:#ffda90; font:12px/1.5 system-ui,sans-serif; }
+#positionFilter { width:100%; margin-top:12px; font-size:14px; }
+#morePositions { margin-top:8px; }
 </style>
 <nav aria-label="Workspace"><button id=marketTab class=active>Market</button><button id=watchTab>Watchlist</button><button id=portTab>Portfolio</button></nav><div id=notice></div>
-<section hidden id=holdings><div class=box><h3>Portfolio</h3><div id=totals></div><label><small>Estimated selling fees (%)</small><input type=number min=0 max=100 id=fee value=12></label><div id=positions></div></div>
-<details class=box><summary>Import Moxfield text or CSV</summary><p>Paste a deck export with set and collector numbers, or CSV in the order below. Quote names containing commas. Existing positions are skipped.</p><textarea rows=6 id=deck placeholder='Quantity,Name,Set,Number,Finish,Cost&#10;1,Mindcrank,NPH,144,normal,4.50'></textarea><button id=importBtn>Import positions</button><p id=status></p></details><small>Positions are stored on this device. Price alerts are checked when you open Portfolio.</small></section>
+<section hidden id=holdings><div class=box><h3>Portfolio</h3><div id=totals></div><label><small>Estimated selling fees (%)</small><input type=number min=0 max=100 id=fee value=12></label><input id="positionFilter" type="search" aria-label="Filter positions" placeholder="Find a holding…" hidden><div id=positions></div><div id="morePositions"></div></div>
+<details class="box" id="importPanel">
+  <summary>Import from ManaBox, Moxfield, or CSV</summary>
+  <p>Choose a ManaBox collection CSV or a deck text export with printings included. You can also paste a list.</p>
+  <label>Collection or deck file<input id="collectionFile" type="file" accept=".csv,.txt,text/csv,text/plain"></label>
+  <textarea rows="6" id="deck" aria-label="Paste your collection or deck" placeholder="Paste ManaBox CSV or deck text"></textarea>
+  <div class="row"><button class="primary" id="importBtn">Import to portfolio</button><button id="clearImport">Clear</button></div>
+  <p id="status" role="status"></p>
+  <details id="importErrors" hidden><summary>Review skipped rows</summary><pre id="importIssues"></pre></details>
+  <small>Existing positions are skipped to prevent double-counting. Purchase prices are tracked in USD.</small>
+</details><small>Positions are stored on this device. Price alerts are checked when you open Portfolio.</small></section>
 <section id=market>
 <div id=board><div class=row><h2>Market pulse</h2><div id=period></div></div>
 <div id=breadth></div><div id=summary aria-live=polite><p>Loading market data…</p></div><details id="market-detail" hidden><summary>Index and leading sets</summary><div id="benchmark"></div><div id="sets" class="strip"></div></details></div>
@@ -256,10 +291,27 @@ article { max-width: 840px; }
     </div>
     <p id="why"></p>
     <div id="returns" aria-label="Price changes"></div>
+    <div class="quote-context"><button id="editionPulse" type="button"></button><button id="cashPulse" type="button"></button></div>
   </div>
   <div id="chart"></div>
+  <details class="research-panel" id="printingContext" hidden>
+    <summary>Compare same-finish printings</summary>
+    <div class="strip" id="printingRanges"></div>
+    <p id="printingStats"></p>
+    <small id="printingDate"></small>
+    <table id="printingTable"><thead><tr><th scope="col">Printing</th><th scope="col">Quote</th><th scope="col" id="printingChange">7D</th><th scope="col">Chart</th></tr></thead><tbody id="printingRows"></tbody></table>
+    <div id="printingMore"></div>
+    <p id="printingNote" role="status"></p>
+    <small>Rise and fall counts require a move of at least 5% and $0.25. Quotes are USD retail.</small>
+  </details>
   <details class="research-panel" id="resale" hidden>
     <summary>Estimate sale proceeds per copy</summary>
+    <div id="cashReference" hidden>
+      <div class="row"><div><small>Card Kingdom cash buylist</small><b id="cashPrice"></b></div><button id="useCash" type="button">Use quote</button></div>
+      <small id="cashDate"></small>
+      <small>Check current availability and condition. Shipping still applies.</small>
+      <a href="https://www.cardkingdom.com/purchasing/how_to_sell/" target="_blank" rel="noopener noreferrer">Card Kingdom selling guide ↗</a>
+    </div>
     <div id="saleInputs">
       <label>Sale price ($)<input id="salePrice" type="number" min="0" step=".01" inputmode="decimal"></label>
       <label>Selling fees (%)<input id="saleFees" type="number" min="0" max="100" step=".1" inputmode="decimal"></label>
@@ -273,7 +325,7 @@ article { max-width: 840px; }
     <summary>Portfolio position and price alert</summary>
     <form id="lot">
       <label>Copies<input type="number" id="qty" min="1" required></label>
-      <label>Cost per copy<input id="cost" type="number" min="0" step=".01" placeholder="Optional"></label>
+      <label>Cost per copy<input id="cost" type="number" min="0" step=".0001" placeholder="Optional"></label>
       <select id="side" aria-label="Target direction"><option value="above">At or above</option><option value="below">At or below</option></select>
       <input id="target" type="number" min=".01" step=".01" placeholder="Target $" aria-label="Target price">
       <button id="add">Add position</button>
@@ -301,6 +353,8 @@ article { max-width: 840px; }
 Unofficial fan content. Magic cards © Wizards of the Coast.
 </footer>
 <script src="./research.js"></script>
+<script src="./printing.js"></script>
+<script src="./collection-import.js"></script>
 <script>
 const $=s=>document.querySelector(s), put=(s,t)=>$(s).textContent=t, money=x=>'$'+Number(x).toFixed(2), day=86400000
 let cards=[],seq=0,timer
@@ -336,6 +390,7 @@ async function search(name,target){$('#holdings').hidden=true;put('#notice','')
 }
 $('#manual').onsubmit=e=>{
  e.preventDefault();++seq
+ clearPrintingContext()
  renderManual([...$('#manual').querySelectorAll('input')].map((el,i)=>[quoteDate(Date.now()-[30,7,0][i]*day),Number(el.value)]))
 }
 function show(f){
@@ -345,6 +400,7 @@ function show(f){
  saveControl(c,f)
  setLot(item(c,f))
  resetResearch(null)
+ clearPrintingContext()
  $('#resale').open=false
  $('#art').src=c.image_uris?.normal||c.card_faces?.[0]?.image_uris?.normal||'mark.svg'
  put('article h2',c.name);put('#setname',c.set.toUpperCase()+' • #'+c.collector_number);$('#detail').href=c.scryfall_uri
@@ -366,6 +422,8 @@ function show(f){
    else unavailable('There is no daily price history for this finish.')
  }).catch(() => {
    if (id === seq) unavailable('Price history is unavailable. Reopen the printing to retry.')
+ }).finally(() => {
+   if (id === seq) loadPrintingContext(c, f === 'nonfoil' ? 'normal' : f, id)
  })
 }
 function renderManual(rows) {
@@ -573,8 +631,9 @@ function setLot(a){
 }
 $('#lot').onsubmit=e=>{
  e.preventDefault()
+ const previous=lots.find(l=>same(current,l))
  lots=lots.filter(l=>!same(current,l))
- lots.push({...current,qty:+$('#qty').value,cost:$('#cost').value===''?null:+$('#cost').value,target:+$('#target').value,side:$('#side').value})
+ lots.push({...previous,...current,qty:+$('#qty').value,cost:$('#cost').value===''?null:+$('#cost').value,target:+$('#target').value,side:$('#side').value})
  persist();portfolio()
 }
 $('#fee').onchange=()=>{$('#fee').value=fees();persist();portfolio()}
@@ -582,12 +641,27 @@ async function batch(items,fn){
  let queue=[...items]
  await Promise.all(Array.from({length:4},async()=>{while(queue.length)await fn(queue.shift())}))
 }
+const latestQuoteCache = new Map()
+function latestQuotesFor(printing) {
+ const prefix = printing[0]
+ if (!latestQuoteCache.has(prefix)) latestQuoteCache.set(prefix, get(feed + 'latest-' + prefix + '.json').catch(error => {
+   latestQuoteCache.delete(prefix)
+   throw error
+ }))
+ return latestQuoteCache.get(prefix)
+}
 async function portfolio(){
  tab(false);portfolioOpen=true;$('#market').hidden=true;$('#holdings').hidden=false;$('#marketTab').classList.remove('active');$('#portTab').classList.add('active')
  let token=seq,quoted=[],alerts=[],missing=0
- put('#positions','');put('#totals',lots.length?'Valuing positions…':'Open a card to add a position or import a deck below.')
+ put('#positions','');put('#morePositions','');$('#positionFilter').hidden=true;put('#totals',lots.length?'Valuing positions…':'Open a card to add a position or import a deck below.')
+ const useLatest = new Set(lots.map(lot => lot.id.slice(0, 2))).size > 12
  await batch(lots,async a=>{
- try{let rows=(await historyFor(a.id))[a.id][a.f], [date,p]=rows.at(-1)
+ try {
+ const compact = useLatest ? await latestQuotesFor(a.id).catch(() => null) : null
+ const quote = compact?.[a.id]?.[a.f]
+ const rows = quote ? [quote] : compact ? [] : (await historyFor(a.id))[a.id]?.[a.f] || []
+ const [date,p] = rows.at(-1) || []
+ if (!date) throw Error('Missing quote')
  if(isStale(date))throw Error()
  quoted.push({a,p,rows})
  if(a.target&&(a.side==='above'?p>=a.target:p<=a.target))alerts.push(a.n+' '+a.s+' '+a.f+' at '+money(p))
@@ -597,7 +671,7 @@ async function portfolio(){
  for(let {a,p,rows} of quoted){
  gross+=p*a.qty;sets[a.s]=(sets[a.s]||0)+p*a.qty
  if(a.cost!==null){basis+=a.cost*a.qty;priced+=p*a.qty}
- for(let [d,x] of rows){past[d]??=[0,0];past[d][0]+=x*a.qty;past[d][1]++}
+ if(!useLatest)for(let [d,x] of rows){past[d]??=[0,0];past[d][0]+=x*a.qty;past[d][1]++}
  }
  let history=Object.entries(past).filter(([d,v])=>v[1]===quoted.length).sort().map(([d,v])=>[d,v[0]])
  let known=quoted.filter(x=>x.a.cost!==null).length
@@ -608,38 +682,48 @@ async function portfolio(){
  }
  if(gross)$('#totals').insertAdjacentHTML('beforeend','<p>'+Object.entries(sets).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([s,v])=>escapeHTML(s)+' '+Math.round(v/gross*100)+'%').join(' · ')+'</p>')
  put('#notice',alerts.length?'Targets hit · '+alerts.join(' · '):'')
- for(let a of lots){
- let row=ticker('#positions',a),quote=quoted.find(x=>same(x.a,a))
- row.lastChild.querySelector('small').textContent+=' × '+a.qty
- let label=document.createElement('span');label.textContent=quote?money(quote.p*a.qty):'—';row.append(label)
- let holder=document.createElement('div');holder.className='row';row.replaceWith(holder);holder.append(row)
- let remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>{if(confirm('Remove '+a.n+'?')){lots=lots.filter(x=>x!==a);persist();portfolio()}};holder.append(remove)
+ const byPrinting = new Map(quoted.map(({a,p}) => [a.id+'/'+a.f,p]))
+ const filter = $('#positionFilter')
+ filter.hidden = lots.length < 12
+ let limit = 50
+ function drawPositions() {
+   const query = filter.value.trim().toLowerCase()
+   const matches = lots.filter(a => (a.n+' '+a.s+' '+a.num+' '+a.f).toLowerCase().includes(query))
+   put('#positions', '')
+   put('#morePositions', '')
+   for (const a of matches.slice(0, limit)) {
+     const row = ticker('#positions', a)
+     const price = byPrinting.get(a.id+'/'+a.f)
+     row.lastChild.querySelector('small').textContent += ' × '+a.qty +
+       (a.conditions?.length ? ' · '+a.conditions.join('/') : '')
+     const label = document.createElement('span')
+     label.textContent = price == null ? '—' : money(price*a.qty)
+     row.append(label)
+     const holder = document.createElement('div')
+     holder.className='row'
+     row.replaceWith(holder)
+     holder.append(row)
+     const remove = document.createElement('button')
+     remove.textContent='Remove'
+     remove.onclick=()=>{if(confirm('Remove '+a.n+'?')){lots=lots.filter(x=>x!==a);persist();portfolio()}}
+     holder.append(remove)
+   }
+   if (matches.length > limit) button('#morePositions', 'Show more holdings', () => {limit += 50; drawPositions()})
+   if (query && !matches.length) put('#positions','No holdings match that search.')
  }
+ filter.value=''
+ filter.oninput=()=>{limit=50;drawPositions()}
+ drawPositions()
 }
 $('#portTab').onclick=portfolio
-$('#importBtn').onclick=async()=>{
- let btn=$('#importBtn');btn.disabled=true
- let lines=$('#deck').value.trim().split(/\r?\n/),fail=[],added=0
- try{
- for(let line of lines){
- if(!line.trim()||line.startsWith('//')||/^quantity,/i.test(line))continue
- let m=line.match(/^(\d+)x?\s+(.+?)\s+\(([a-z0-9]+)\)\s+(\S+)(?:\s+(\*F\*|\*E\*))?\s*$/i)
- let [qty,name,set,num,finish,cost]=m?[m[1],m[2],m[3],m[4],m[5]==='*F*'?'foil':m[5]==='*E*'?'etched':'normal']:line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(x=>x.trim().replace(/^"|"$/g,''))
- try{
- if(!Number.isInteger(+qty)||+qty<1||!set||!num||cost&&!(+cost>=0))throw Error()
- finish=finish?.toLowerCase()||'normal';if(finish==='nonfoil')finish='normal'
- await new Promise(r=>setTimeout(r,160))
- let c=await get('https://api.scryfall.com/cards/'+encodeURIComponent(set.toLowerCase())+'/'+encodeURIComponent(num))
- if(!c.finishes.includes(finish==='normal'?'nonfoil':finish)||c.name.toLowerCase().split(' // ')[0]!==name.toLowerCase().split(' // ')[0])throw Error()
- let a=item(c,finish)
- if(lots.some(x=>same(a,x)))throw Error()
- lots.push({...a,qty:+qty,cost:cost?+cost:null,target:0});added++;persist()
- }catch{fail.push(line)}
- put('#status',added+' added · '+fail.length+' skipped')
- }
- $('#deck').value=fail.join('\n');put('#status',added+' added. '+fail.length+' duplicates or unmatched rows left for review.')
- if(portfolioOpen)portfolio()
- }finally{btn.disabled=false}
+attachImport()
+$('#editionPulse').onclick = () => {
+ $('#printingContext').open = true
+ $('#printingContext').scrollIntoView({block:'start'})
+}
+$('#cashPulse').onclick = () => {
+ $('#resale').open = true
+ $('#resale').scrollIntoView({block:'start'})
 }
 $('#saleInputs').oninput=updateResale
 document.addEventListener('keydown', event => {
