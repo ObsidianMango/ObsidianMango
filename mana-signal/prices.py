@@ -5,16 +5,42 @@ out.mkdir(exist_ok=True)
 def download(path):
     subprocess.run(['curl','-fLsS','--retry','4','-o','source.gz','https://mtgjson.com/api/v5/'+path+'.gz'],check=True)
     return gzip.open('source.gz','rt',encoding='utf-8-sig')
+ids = {}
+oracle_ids = {}
 with download('csv/cardIdentifiers.csv') as f:
-    ids={r['uuid']:r['scryfallId'] for r in csv.DictReader(f) if r.get('scryfallId')}
+    for row in csv.DictReader(f):
+        printing = row.get('scryfallId')
+        if printing:
+            ids[row['uuid']] = printing
+            if row.get('scryfallOracleId'):
+                oracle_ids[printing] = row['scryfallOracleId']
 assert len(ids)>50000
 buckets=collections.defaultdict(dict)
+finishes = ('normal', 'foil', 'etched')
+buylists = collections.defaultdict(dict)
+
+
+def collect_buylist(offers, printing, vendor):
+    if vendor.get('currency', '').upper() != 'USD':
+        return
+    for finish, prices in vendor.get('buylist', {}).items():
+        if finish not in finishes or not prices:
+            continue
+        date = max(prices)
+        previous = offers[printing].get(finish)
+        if not previous or date > previous[0]:
+            # Preserve a zero observation instead of showing an earlier offer.
+            offers[printing][finish] = [date, prices[date] or 0]
+
+
 with download('AllPrices.json') as f:
     import ijson
     for uid,record in ijson.kvitems(f,'data',use_float=True):
         sid=ids.get(uid)
         if not sid: continue
-        retail=record.get('paper',{}).get('tcgplayer',{}).get('retail',{})
+        paper = record.get('paper', {})
+        collect_buylist(buylists, sid, paper.get('cardkingdom', {}))
+        retail=paper.get('tcgplayer',{}).get('retail',{})
         for finish,series in retail.items():
             if not series: continue
             # Keep MTGJSON's full history when seeding and updating the archive.
@@ -116,6 +142,34 @@ def market(buckets, names):
     result.update(analytics(series,names,date))
     return result
 
+
+def trading_snapshots(buckets, names, oracle_ids, buylists, date):
+    """Group one dated retail snapshot and latest cash buylist by card and finish."""
+    anchor = datetime.date.fromisoformat(date)
+    week = (anchor - datetime.timedelta(days=7)).isoformat()
+    month = (anchor - datetime.timedelta(days=30)).isoformat()
+    files = collections.defaultdict(dict)
+    for printing, oracle in oracle_ids.items():
+        if printing not in names:
+            continue
+        _, set_code, collector_number = names[printing]
+        quotes = buckets.get(printing[:2], {}).get(printing, {})
+        offers = buylists.get(printing, {})
+        for finish in finishes:
+            recent = dict(quotes.get(finish, [])[-35:])
+            current = recent.get(date)
+            offer = offers.get(finish)
+            if not current and not (offer and offer[1] > 0):
+                continue
+            row = {'id': printing, 'set': set_code, 'number': collector_number}
+            if current:
+                row.update(price=current, week=recent.get(week), month=recent.get(month))
+            if offer and offer[1] > 0:
+                row['buylist'] = offer
+            files[oracle[:2]].setdefault(oracle, {}).setdefault(finish, []).append(row)
+    return files
+
+
 csv.field_size_limit(10000000)
 names={}
 with download('csv/cards.csv') as f:
@@ -126,3 +180,9 @@ with download('csv/cards.csv') as f:
 board=market(buckets,names)
 assert board['windows'][7]['total']>1000
 (out/'market.json').write_text(json.dumps(board,separators=(',',':')))
+snapshots = trading_snapshots(buckets, names, oracle_ids, buylists, board['date'])
+assert len(snapshots) == 256
+for prefix, cards in snapshots.items():
+    (out / ('trade-' + prefix + '.json')).write_text(
+        json.dumps({'date': board['date'], 'cards': cards}, separators=(',', ':'))
+    )
