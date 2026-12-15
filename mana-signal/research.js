@@ -203,6 +203,7 @@ function render(rows) {
   if (signal) setVerdict(signal.title, signal.reason, signal.type);
   else if (isStale(date)) setVerdict('Older price', 'The last price is more than four days old. Check again after prices update.');
   else setVerdict('No advice yet', 'Advice needs about a month of daily prices for this version. You can still see the price history below.');
+  applySalesToQuote(signal, price, dailyPrices);
 
   const priceByDate = new Map(quotes.map(([d, p]) => [Date.parse(d), p]));
   const windowReturns = [1, 7, 30, 90].map(days => exactReturn(priceByDate, newestTime, price, days));
@@ -277,7 +278,7 @@ function render(rows) {
     ]) + '<small>' + ['commander', 'modern', 'legacy', 'standard', 'pioneer'].map(k =>
       k.toUpperCase() + ' ' + escapeHTML(legalities[k] || '—')
     ).join(' · ') + '</small></details>' +
-    '<details class="research-panel"><summary>See how this advice did in the past</summary><div class="strip" id="horizons"></div><div id="result"></div></details>';
+    '<details class="research-panel"><summary>Test past price trends</summary><div class="strip" id="horizons"></div><div id="result"></div></details>';
 
   function showTest(horizon) {
     put('#horizons', '');
@@ -290,15 +291,15 @@ function render(rows) {
       return;
     }
     const results = [
-      ['Followed the advice', pct(avg(signals))],
+      ['Followed price moves', pct(avg(signals))],
       ['Kept the card', pct(avg(holds))],
-      ['Worst result following the advice', pct(Math.min(...signals))]
+      ['Worst result following price moves', pct(Math.min(...signals))]
     ];
     if (indexReturns.length === signals.length) results.push(['Overall market', pct(avg(indexReturns))]);
     const sellSummary = sellCount ? sellWins + ' of ' + sellCount + ' sell suggestions did better than keeping the card.'
       : 'The app didn’t suggest selling in those periods.';
     $('#result').innerHTML = cells(results) + '<small>' + signals.length + ' separate periods tested. ' +
-      sellSummary + ' Card results include a ' + fees() + '% selling fee.</small>';
+      sellSummary + ' The test uses past price estimates. Card results include a ' + fees() + '% selling fee.</small>';
   }
 
   showTest(30);

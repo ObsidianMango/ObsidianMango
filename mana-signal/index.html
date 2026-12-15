@@ -9,7 +9,7 @@
   <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" sizes="180x180">
   <link rel="manifest" href="./manifest.webmanifest?v=card-icon">
-  <link rel="stylesheet" href="./app.css?v=tcg-links">
+  <link rel="stylesheet" href="./app.css?v=sales-review">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -77,11 +77,14 @@
       <details id="market-filters" class="inline-details">
         <summary>More filters</summary>
         <div id="scanners" class="strip" aria-label="Card filters"></div>
-        <label class="field compact-field">Sort changes by
-          <select id="sort"><option value="pct">Percent change</option><option value="usd">Dollar change</option></select>
-        </label>
       </details>
-      <p id="caption" class="caption"></p>
+      <div class="market-sort-row">
+        <p id="caption" class="caption"></p>
+        <div class="segments" role="group" aria-label="Sort price changes">
+          <button type="button" id="sortUsd" class="active" aria-pressed="true">Dollars</button>
+          <button type="button" id="sortPct" aria-pressed="false">Percent</button>
+        </div>
+      </div>
       <div class="market-columns" id="market-columns" hidden><span>Card</span><span>Price</span><span>Change</span></div>
       <div id="list"></div>
     </div>
@@ -125,6 +128,19 @@
       <details id="importErrors" hidden><summary>See rows that need a fix</summary><pre id="importIssues"></pre></details>
       <small>Cards already in My cards are skipped. Purchase prices use US dollars.</small>
     </details>
+    <details class="surface accordion" id="backupPanel">
+      <summary>Backup and restore</summary>
+      <p>Save your cards, saved list, recorded sales, and settings in one file. Restore it on another device or add missing entries here.</p>
+      <button id="downloadBackup" class="primary" type="button">Download backup</button>
+      <div class="backup-restore">
+        <label class="field">Choose a Mana Signal backup
+          <input id="backupFile" type="file" accept=".json,application/json">
+        </label>
+        <button id="restoreBackup" type="button" disabled>Restore backup</button>
+      </div>
+      <small>Restore keeps entries that already exist in this browser.</small>
+      <p id="backupStatus" class="status-inline" role="status"></p>
+    </details>
     <p class="fine-print">Your cards stay in this browser. Price alerts appear when you open My cards.</p>
   </section>
 
@@ -159,6 +175,8 @@
         <div class="recommendation">
           <div class="recommendation-heading"><h2>Should I sell?</h2><div id="tag" role="status"></div></div>
           <p id="why"></p>
+          <p id="adviceBasis" class="advice-basis"></p>
+          <button id="salesJump" type="button" class="text-button">Check recent sales ↗</button>
         </div>
         <div class="card-actions">
           <button id="saleJump" class="primary" type="button" hidden>What would I get?</button>
@@ -172,6 +190,33 @@
       </section>
       <div id="chart"></div>
     </div>
+
+    <details class="surface accordion" id="salesPanel">
+      <summary>What buyers paid</summary>
+      <p>Check finished sales for the same set, card number, foil type, and condition. Enter the price paid per copy before shipping in US dollars.</p>
+      <div class="row wrap sales-links">
+        <a id="tcgSales" target="_blank" rel="noopener noreferrer" hidden>Check TCGplayer sales ↗</a>
+        <a id="ebaySold" target="_blank" rel="noopener noreferrer">Sold listings on eBay ↗</a>
+      </div>
+      <form id="soldForm" class="entry-grid">
+        <label class="field">Condition
+          <select id="salesCondition">
+            <option>Near mint</option><option>Lightly played</option><option>Moderately played</option>
+            <option>Heavily played</option><option>Damaged</option>
+          </select>
+        </label>
+        <label class="field">Sold on<input id="soldDate" type="date" required></label>
+        <label class="field">Sold for ($)<input id="soldPrice" type="number" inputmode="decimal" min=".01" step=".01" required></label>
+        <button class="primary" type="submit">Add sale</button>
+      </form>
+      <p id="salesStatus" class="status-inline" role="status"></p>
+      <div class="sales-sample">
+        <p id="savedSales" role="status"></p>
+        <small>The app compares the middle price once you record three matching sales from the past week.</small>
+        <button id="useSoldPrice" type="button" hidden>Use typical sale price</button>
+      </div>
+      <ul id="recordedSales" aria-label="Recorded sales for this condition"></ul>
+    </details>
 
     <details class="surface accordion" id="resale" hidden>
       <summary>What would I get if I sold?</summary>
@@ -235,15 +280,17 @@
     <details class="inline-details">
       <summary>Where prices and advice come from</summary>
       <p>Prices are US dollar estimates from TCGplayer via MTGJSON. The amount you get can vary with condition, buyer and fees. Card art and details come from Scryfall.</p>
-      <p>Keep, Watch and Consider selling use changes over the past 7 and 30 days. Advice needs a month of daily prices and an update within four days. A sharp one-day swing can trigger Watch.</p>
+      <p>Keep, Watch and Consider selling use changes over the past 7 and 30 days. The app asks you to check sales before a sell call or after a fast run-up. Three recent sales you record can check the estimate. A difference of at least 15% and $1 triggers Watch.</p>
       <p>Market rankings count versions priced at $2 or more on both dates and show one version per card. The overall trend averages daily moves, capped at 25% in either direction.</p>
     </details>
     <p><a href="https://mtgjson.com">MTGJSON</a> · <a href="https://scryfall.com">Scryfall</a> · Unofficial Magic fan app.</p>
   </footer>
 </main>
-<script src="./research.js?v=light"></script>
+<script src="./research.js?v=sales-review"></script>
 <script src="./printing.js?v=light"></script>
 <script src="./collection-import.js?v=light"></script>
+<script src="./sales.js"></script>
+<script src="./collection-backup.js"></script>
 <script>
 const $=s=>document.querySelector(s), put=(s,t)=>$(s).textContent=t, money=x=>'$'+Number(x).toFixed(2), day=86400000
 const dateLabels = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -411,6 +458,7 @@ function show(f){
  $('#art').src=c.image_uris?.normal||c.card_faces?.[0]?.image_uris?.normal||'mark.svg'
  put('#cardTitle',c.name);put('#setname',c.set.toUpperCase()+' #'+c.collector_number);$('#detail').href=c.scryfall_uri||'https://scryfall.com/card/'+c.set+'/'+c.collector_number
  setTCGLink(c,f)
+ showSalesCard(c,f)
  put('#finish','');for(let t of c.finishes)button('#finish',finishLabel(t),()=>show(t),f===t)
  const estimate=Number(c.prices?.[{nonfoil:'usd',foil:'usd_foil',etched:'usd_etched'}[f]])||null
  put('#price','—')
@@ -438,6 +486,7 @@ function renderManual(rows) {
  resetResearch(latest)
  put('#price', money(latest))
  put('#source', 'Three manually entered prices')
+ applySalesToQuote(null, latest, [])
  const weeklyChange = 100 * (latest / week - 1)
  const monthlyChange = 100 * (latest / month - 1)
  setVerdict('Your prices', 'Here’s how the prices you entered changed. Advice needs about a month of daily prices.')
@@ -545,6 +594,10 @@ function initialScans(b){
  }
 }
 let scan = ''
+let marketSort = 'usd'
+try {
+ if(localStorage.getItem('mana-market-sort') === 'pct') marketSort = 'pct'
+} catch {}
 const marketFilters = {
  '': ['All price moves', ''],
  'Breakouts': ['New highs', 'Above the previous 30-day high'],
@@ -559,6 +612,10 @@ function draw(){
  for(const [id, value] of [['#up',1],['#down',-1]]) {
    $(id).classList.toggle('active', direction===value && !scan)
    $(id).setAttribute('aria-pressed', direction===value && !scan)
+ }
+ for(const [id, value] of [['#sortUsd','usd'],['#sortPct','pct']]) {
+   $(id).classList.toggle('active', marketSort === value)
+   $(id).setAttribute('aria-pressed', marketSort === value)
  }
  if(!board)return
  initialScans(board)
@@ -597,13 +654,15 @@ function draw(){
  const stamp=(board.sample?'Limited sample · ':'')+(isStale(board.date)?'Older prices · ':'')+
    'Updated '+shortDate(board.date)+' · '+total.toLocaleString()+' card versions'
  $('#summary').innerHTML='<div class="market-counts">'+counts+'</div><div id="bar" aria-hidden="true"><span style="background:#5f9e7b;flex:'+up+'"></span><span style="flex:'+flat+'"></span><span style="background:#d69188;flex:'+down+'"></span></div><small class="market-data">'+stamp+'</small>'
- const byPercent=$('#sort').value==='pct'
+ const byPercent=marketSort==='pct'
  const score=row=>(row.p-row.old)/(byPercent?row.old:1)
  const seen=new Set()
  put('#list','')
  const caption=scan ? (marketFilters[scan]?.[1]||scan)+(board.limited?' · limited sample':'') : 'Price now and '+dayLabel(days)+' ago'
  put('#caption',caption)
- const ranking=scan?board.scans[scan]:[...cards].sort((a,b)=>direction*(score(b)-score(a)))
+ const ranking=scan
+   ? [...board.scans[scan]].sort((a,b)=>Math.abs(score(b))-Math.abs(score(a)))
+   : [...cards].sort((a,b)=>direction*(score(b)-score(a)))
  for(const a of ranking){
    if((!scan&&direction*score(a)<=0)||seen.has(a.n))continue
    seen.add(a.n)
@@ -617,7 +676,13 @@ function draw(){
  $('#market-columns').hidden=!seen.size
  if(!seen.size)$('#list').innerHTML='<p class="list-note">No cards match this filter right now.</p>'
 }
-$('#sort').onchange=draw
+function sortMarket(mode) {
+ marketSort=mode
+ try { localStorage.setItem('mana-market-sort', mode) } catch {}
+ draw()
+}
+$('#sortUsd').onclick=()=>sortMarket('usd')
+$('#sortPct').onclick=()=>sortMarket('pct')
 $('#up').onclick=()=>{scan='';direction=1;draw()}
 $('#down').onclick=()=>{scan='';direction=-1;draw()}
 async function sampleBoard(){
@@ -783,6 +848,8 @@ $('#saleJump').onclick=()=>openPanel('#resale')
 $('#lotJump').onclick=()=>openPanel('#lotPanel')
 $('#editionPulse').onclick=()=>openPanel('#printingContext')
 $('#cashPulse').onclick=()=>openPanel('#resale')
+attachSalesReview()
+attachBackup()
 $('#saleInputs').oninput=updateResale
 document.addEventListener('keydown', event => {
  if(event.key==='Escape' && $('#plotbox.big')) $('#expand').click()
