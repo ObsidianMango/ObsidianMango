@@ -9,14 +9,14 @@
   <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" sizes="180x180">
   <link rel="manifest" href="./manifest.webmanifest?v=card-icon">
-  <link rel="stylesheet" href="./app.css?v=sales-review">
+  <link rel="stylesheet" href="./app.css?v=card-viewer">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="app-header">
   <div class="header-inner">
     <a class="brand" id="homeLink" href="./">
-      <img src="./mark.svg" width="35" height="35" alt="">
+      <img src="./app-icon-192.png" width="35" height="35" alt="">
       <span><b>Mana Signal</b><small>Magic card prices</small></span>
     </a>
     <nav class="app-nav" aria-label="Main navigation">
@@ -150,7 +150,13 @@
       <button id="save" type="button">Save card</button>
     </div>
     <div class="card-header surface">
-      <img alt="" id="art">
+      <button type="button" id="openCardImage" class="art-button" aria-haspopup="dialog"
+        aria-controls="cardImageViewer" aria-label="View card image full screen">
+        <img alt="" id="art">
+        <svg class="art-expand" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>
+        </svg>
+      </button>
       <div class="card-identification">
         <small id="setname"></small>
         <h1 id="cardTitle"></h1>
@@ -286,6 +292,17 @@
     <p><a href="https://mtgjson.com">MTGJSON</a> · <a href="https://scryfall.com">Scryfall</a> · Unofficial Magic fan app.</p>
   </footer>
 </main>
+<dialog id="cardImageViewer" class="card-image-viewer" aria-labelledby="imageViewerTitle">
+  <div class="image-viewer-header">
+    <h2 id="imageViewerTitle">Card image</h2>
+    <form method="dialog"><button id="closeCardImage" type="submit" autofocus>Done</button></form>
+  </div>
+  <div id="cardImageStage">
+    <img id="largeCardImage" alt="" hidden>
+    <p id="cardImageStatus" role="status"></p>
+  </div>
+  <button id="flipCardImage" type="button" hidden>Show back</button>
+</dialog>
 <script src="./research.js?v=sales-review"></script>
 <script src="./printing.js?v=light"></script>
 <script src="./collection-import.js?v=light"></script>
@@ -293,6 +310,7 @@
 <script src="./collection-backup.js"></script>
 <script>
 const $=s=>document.querySelector(s), put=(s,t)=>$(s).textContent=t, money=x=>'$'+Number(x).toFixed(2), day=86400000
+const appMark = './app-icon-192.png'
 const dateLabels = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const shortDate = date => Number.isFinite(Date.parse(date)) ? dateLabels.format(Date.parse(date)) : 'date unknown'
 const dayLabel = value => value + (value === 1 ? ' day' : ' days')
@@ -320,6 +338,7 @@ function button(parent,label,fn,active){
 
 const nameInput = $('#q')
 const suggestions = $('#suggestions')
+const searchForm = $('#searchForm')
 let suggestionNames = []
 let selectedSuggestion = -1
 let suggestionRequest = 0
@@ -353,14 +372,18 @@ nameInput.oninput = () => {
      if (request !== suggestionRequest || document.activeElement !== nameInput || nameInput.value.trim() !== term) return
      suggestionNames = (matches.data || []).slice(0, 6)
      const options = suggestionNames.map((name, i) => {
-       const option = document.createElement('li')
+       const row = document.createElement('li')
+       row.setAttribute('role', 'presentation')
+       const option = document.createElement('button')
+       option.type = 'button'
+       option.tabIndex = -1
        option.id = 'card-suggestion-' + i
        option.setAttribute('role', 'option')
        option.setAttribute('aria-selected', 'false')
        option.textContent = name
-       option.onpointerdown = event => event.preventDefault()
        option.onclick = () => useSuggestion(name)
-       return option
+       row.append(option)
+       return row
      })
      suggestions.replaceChildren(...options)
      suggestions.hidden = options.length === 0
@@ -372,8 +395,12 @@ nameInput.oninput = () => {
 }
 
 nameInput.onkeydown = event => {
- if(suggestions.hidden) return
- if(event.key === 'Escape') {
+ if (event.key === 'Tab') {
+   clearSuggestions()
+   return
+ }
+ if (suggestions.hidden) return
+ if (event.key === 'Escape') {
    event.preventDefault()
    clearSuggestions()
    return
@@ -382,11 +409,17 @@ nameInput.onkeydown = event => {
  if(!step) return
  event.preventDefault()
  selectedSuggestion = Math.max(0, Math.min(suggestionNames.length - 1, selectedSuggestion + step))
- for(const [i, option] of [...suggestions.children].entries()) option.setAttribute('aria-selected', i === selectedSuggestion)
+ for(const [i, option] of [...suggestions.querySelectorAll('[role=option]')].entries()) {
+   option.setAttribute('aria-selected', i === selectedSuggestion)
+ }
  nameInput.setAttribute('aria-activedescendant', 'card-suggestion-' + selectedSuggestion)
 }
-nameInput.onblur = clearSuggestions
-$('#searchForm').onsubmit = event => {
+// A tap on a suggestion can blur the input before the button receives its click.
+function dismissSuggestionsOutsideSearch(event) {
+ if (!searchForm.contains(event.target)) clearSuggestions()
+}
+document.addEventListener('pointerdown', dismissSuggestionsOutsideSearch)
+searchForm.onsubmit = event => {
  event.preventDefault()
  const name = suggestionNames[selectedSuggestion] || nameInput.value.trim()
  if(name) useSuggestion(name)
@@ -445,6 +478,68 @@ function setTCGLink(card, finish) {
  put('#tcgLink', hasProduct ? 'View on TCGplayer ↗' : 'Search TCGplayer ↗')
 }
 
+const cardImageViewer = $('#cardImageViewer')
+const largeCardImage = $('#largeCardImage')
+const openCardImage = $('#openCardImage')
+const flipCardImage = $('#flipCardImage')
+let cardFaces = []
+let visibleCardFace = 0
+
+function setCardPreview(card) {
+ const faces = card.image_uris ? [card] : (card.card_faces || [])
+ cardFaces = faces.flatMap(face => {
+   const images = face.image_uris
+   const preview = images?.normal || images?.large || images?.png
+   return preview ? [{ title: face.name || card.name, preview, full: images.large || images.png || preview }] : []
+ })
+ if (cardImageViewer.open) cardImageViewer.close()
+ openCardImage.disabled = !cardFaces.length
+ const art = $('#art')
+ art.onerror = () => { art.onerror = null; art.src = appMark }
+ art.src = cardFaces[0]?.preview || appMark
+}
+
+function showCardFace(index) {
+ visibleCardFace = index
+ const face = cardFaces[index]
+ put('#imageViewerTitle', face.title)
+ put('#cardImageStatus', 'Loading card image…')
+ largeCardImage.alt = face.title
+ largeCardImage.hidden = true
+ largeCardImage.onload = () => {
+   largeCardImage.hidden = false
+   put('#cardImageStatus', '')
+ }
+ largeCardImage.onerror = () => {
+   if (largeCardImage.getAttribute('src') === face.full && face.preview !== face.full) {
+     largeCardImage.src = face.preview
+   } else {
+     put('#cardImageStatus', 'The card image couldn’t load.')
+   }
+ }
+ largeCardImage.src = face.full
+ flipCardImage.hidden = cardFaces.length < 2
+ put('#flipCardImage', cardFaces.length === 2 ? (index === 0 ? 'Show back' : 'Show front') : 'Next side')
+}
+
+openCardImage.onclick = () => {
+ if (!cardFaces.length || cardImageViewer.open) return
+ openCardImage.focus({ preventScroll: true })
+ showCardFace(0)
+ cardImageViewer.showModal()
+}
+flipCardImage.onclick = () => showCardFace((visibleCardFace + 1) % cardFaces.length)
+$('#cardImageStage').onclick = event => {
+ if (event.target === event.currentTarget) cardImageViewer.close()
+}
+cardImageViewer.addEventListener('close', () => {
+ const active = document.activeElement
+ if (!cardImageViewer.open && !$('article').hidden && !openCardImage.disabled &&
+     (active === document.body || cardImageViewer.contains(active))) {
+   openCardImage.focus({ preventScroll: true })
+ }
+})
+
 function show(f){
  $('#manual').reset()
  let c=cards[$('#edition').selectedIndex],id=++seq
@@ -454,8 +549,7 @@ function show(f){
  resetResearch(null)
  clearPrintingContext()
  $('#resale').open=false
- $('#art').onerror=()=>{ $('#art').onerror=null; $('#art').src='mark.svg' }
- $('#art').src=c.image_uris?.normal||c.card_faces?.[0]?.image_uris?.normal||'mark.svg'
+ setCardPreview(c)
  put('#cardTitle',c.name);put('#setname',c.set.toUpperCase()+' #'+c.collector_number);$('#detail').href=c.scryfall_uri||'https://scryfall.com/card/'+c.set+'/'+c.collector_number
  setTCGLink(c,f)
  showSalesCard(c,f)
@@ -553,7 +647,7 @@ function ticker(target,a){
  const row=document.createElement('button')
  row.className='ticker'
  row.innerHTML='<img loading=lazy alt=""><span><b class=ticker-name></b></span>'
- row.firstChild.onerror=()=>{row.firstChild.onerror=null;row.firstChild.src='mark.svg'};row.firstChild.src='https://cards.scryfall.io/art_crop/front/'+a.id[0]+'/'+a.id[1]+'/'+a.id+'.jpg'
+ row.firstChild.onerror=()=>{row.firstChild.onerror=null;row.firstChild.src=appMark};row.firstChild.src='https://cards.scryfall.io/art_crop/front/'+a.id[0]+'/'+a.id[1]+'/'+a.id+'.jpg'
  row.querySelector('.ticker-name').textContent=a.n
  const sub=document.createElement('small')
  sub.textContent=a.s+' #'+a.num+' · '+finishLabel(a.f)
