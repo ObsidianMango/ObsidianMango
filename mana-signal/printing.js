@@ -42,7 +42,7 @@ async function overlayPrinting(row, finish, title) {
   const token = seq;
   const request = ++comparisonRequest;
   if (!chartQuotes.length) return;
-  put('#printingNote', 'Loading comparison…');
+  put('#printingNote', 'Getting price history…');
   try {
     const history = (await historyFor(row.id))[row.id]?.[finish];
     if (token !== seq || request !== comparisonRequest) return;
@@ -51,7 +51,7 @@ async function overlayPrinting(row, finish, title) {
     peerLabel = title;
     chartStudy = 'Compare';
     drawPriceChart();
-    put('#printingNote', 'Chart overlay · ' + title);
+    put('#printingNote', 'Added to the chart · ' + title);
     $('#plotbox').scrollIntoView({ block: 'start' });
   } catch {
     if (token === seq && request === comparisonRequest) {
@@ -67,19 +67,18 @@ function paintPrintings(rows, selected, finish, snapshotDate, days) {
   const finishLabel = { normal: 'regular', foil: 'foil', etched: 'etched' }[finish];
   put('#printingRanges', '');
   for (const option of [7, 30]) {
-    button('#printingRanges', option + 'D', () =>
+    button('#printingRanges', dayLabel(option), () =>
       paintPrintings(rows, selected, finish, snapshotDate, option), days === option);
   }
   const compareCount = eligible.length;
   const summary = compareCount
     ? rising + ' rising · ' + falling + ' falling · ' + (compareCount - rising - falling) + ' little change'
-    : 'No other printings with quotes on both dates';
-  const snapshot = snapshotDate + ' · ' + finishLabel + ' · ' + compareCount + ' comparable';
+    : 'No other versions have prices on both dates';
+  const snapshot = 'Updated ' + shortDate(snapshotDate) + ' · ' + finishLabel + ' · ' + compareCount + ' other versions with prices';
   put('#printingStats', summary);
   put('#printingDate', snapshot);
   put('#editionPulse', compareCount && !isStale(snapshotDate) ?
-    days + 'D across ' + compareCount + ' other ' + finishLabel + ' ' + (compareCount === 1 ? 'printing' : 'printings') +
-    ' · ' + rising + ' ↑ ' + falling + ' ↓' : '');
+    'Other versions in ' + dayLabel(days) + ' · ' + rising + ' up, ' + falling + ' down' : '');
   $('#printingRows').replaceChildren();
   const sorted = rows.filter(row => row.price > 0).sort((a, b) =>
     Number(b.id === selected) - Number(a.id === selected) || a.price - b.price);
@@ -101,8 +100,8 @@ function paintPrintings(rows, selected, finish, snapshotDate, days) {
       if (row.id !== selected && chartQuotes.length) {
         const overlay = document.createElement('button');
         overlay.type = 'button';
-        overlay.textContent = 'Overlay';
-        overlay.setAttribute('aria-label', 'Overlay ' + printLabel(row) + ' in price chart');
+        overlay.textContent = 'Add to chart';
+        overlay.setAttribute('aria-label', 'Add ' + printLabel(row) + ' to price chart');
         overlay.onclick = () => overlayPrinting(row, finish, printLabel(row));
         action.append(overlay);
       }
@@ -112,11 +111,11 @@ function paintPrintings(rows, selected, finish, snapshotDate, days) {
   }
   put('#printingMore', '');
   appendRows(0, limit);
-  if (sorted.length > limit) button('#printingMore', 'Show all ' + sorted.length + ' printings', () => {
+  if (sorted.length > limit) button('#printingMore', 'Show all ' + sorted.length + ' versions', () => {
     appendRows(limit, sorted.length);
     put('#printingMore', '');
   });
-  put('#printingChange', days + 'D');
+  put('#printingChange', dayLabel(days));
   $('#printingTable').hidden = sorted.length === 0;
   $('#printingContext').hidden = rows.length < 2;
 }
@@ -125,13 +124,13 @@ function showCashReference(row, snapshotDate) {
   const [date, price] = row?.buylist || [];
   if (!(price > 0) || isStale(date)) return;
   put('#cashPrice', money(price));
-  put('#cashPulse', 'Cash buylist · ' + money(price));
+  put('#cashPulse', 'Store cash price · ' + money(price));
   const share = date === snapshotDate && row.price > 0
-    ? ' · ' + Math.round(100 * price / row.price) + '% of same-day retail'
+    ? ' · ' + Math.round(100 * price / row.price) + '% of that day’s estimated value'
     : '';
-  put('#cashDate', date + share);
+  put('#cashDate', 'Updated ' + shortDate(date) + share);
   $('#cashReference').hidden = false;
-  $('#resale').hidden = false;
+  $('#resale').hidden = $('#saleJump').hidden = false;
   $('#useCash').onclick = () => {
     $('#salePrice').value = price;
     $('#saleFees').value = 0;

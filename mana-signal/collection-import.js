@@ -142,23 +142,23 @@ async function resolveImportRow(row, lookups) {
     path = encodeURIComponent(set) + '/' + encodeURIComponent(number);
     if (/^[a-z]{2,3}$/.test(lang || '')) path += '/' + encodeURIComponent(lang);
   } else {
-    throw Error('Include the set and collector number, or use a ManaBox collection CSV with Scryfall IDs');
+    throw Error('Include the set and card number, or use a ManaBox collection CSV');
   }
   if (!lookups.has(path)) {
     await new Promise(resolve => setTimeout(resolve, 150));
     try {
       lookups.set(path, await get('https://api.scryfall.com/cards/' + path));
     } catch {
-      throw Error('The printing lookup failed. Check the set and collector number and retry');
+      throw Error('Couldn’t find this version. Check the set and card number');
     }
   }
   const card = lookups.get(path);
   const front = name => name?.normalize('NFKC').trim().toLowerCase().split(' // ')[0];
   if (row.name && ![front(card.name), front(card.printed_name)].includes(front(row.name))) {
-    throw Error('Name and printing do not match');
+    throw Error('The name and card number point to different cards');
   }
   if (!card.finishes.includes(finish === 'normal' ? 'nonfoil' : finish)) {
-    throw Error('This printing is unavailable in the selected finish');
+    throw Error('This version doesn’t come in that foil type');
   }
   return { ...item(card, finish), qty: quantity };
 }
@@ -239,7 +239,7 @@ function attachImport() {
       lots.push(...added);
       if (added.length) persist();
       const copies = added.reduce((sum, lot) => sum + lot.qty, 0);
-      put('#status', added.length + ' positions added (' + copies + ' copies) · ' + skipped + ' already held · ' + problems.length + ' rows to review');
+      put('#status', copies + (copies === 1 ? ' copy added' : ' copies added') + ' · ' + skipped + ' versions already in My cards' + (problems.length ? ' · ' + problems.length + ' rows to review' : ''));
       if (problems.length) {
         $('#importIssues').textContent = problems.slice(0, 60).join('\n') +
           (problems.length > 60 ? '\nShowing the first 60 rows that need review.' : '');

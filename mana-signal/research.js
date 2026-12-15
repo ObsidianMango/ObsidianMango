@@ -66,21 +66,21 @@ function tradeSignal(values, studies = indicators(values)) {
   const averagesFalling = studies.sma(7) < studies.sma(30);
   const drawdown = 100 * (latest / Math.max(...values.slice(-31)) - 1);
   if (studies.largestMove >= 20 && studies.volatility >= 5) {
-    return { type: 'watch', title: 'Watch', reason: 'A large one-day swing makes this trend hard to trust. Check recent sales for this printing before acting.' };
+    return { type: 'watch', title: 'Watch', reason: 'The price jumped or dropped sharply in one day. Check recent sales of this version before deciding.' };
   }
   if (week <= -5 && month <= -8 && averagesFalling) {
-    return { type: 'sell', title: 'Consider selling', reason: 'The quote fell at least 5% in seven days and 8% in 30 days. Its 7-day average is below its 30-day average.' };
+    return { type: 'sell', title: 'Consider selling', reason: 'The price is down ' + pct(Math.abs(week)).replace(/^\+/, '') + ' this week and ' + pct(Math.abs(month)).replace(/^\+/, '') + ' this month. Recent price estimates are lower.' };
   }
   if (month >= 25 && week <= -5 && drawdown <= -10) {
-    return { type: 'sell', title: 'Consider selling', reason: 'A large monthly gain has started reversing. The quote is down at least 5% this week and 10% from its 30-day high.' };
+    return { type: 'sell', title: 'Consider selling', reason: 'The price rose over the past month, then turned down. It has fallen at least 5% this week and 10% from its monthly high.' };
   }
   if (week > -2 && month > -3) {
     const reason = studies.rsi > 75
-      ? 'Recent prices support keeping it. RSI is elevated, so watch for a reversal.'
-      : 'The weekly and monthly moves show no sustained decline. Keep it and reassess as quotes update.';
+      ? 'Recent prices favor keeping it. Check again if the price starts falling.'
+      : 'Prices have held up over the past week and month. You can keep it and check again when prices update.';
     return { type: 'keep', title: 'Keep', reason };
   }
-  return { type: 'watch', title: 'Watch', reason: 'Recent prices show some weakness without a confirmed sell signal.' };
+  return { type: 'watch', title: 'Watch', reason: 'The price has slipped. Check again after a few more price updates.' };
 }
 
 function exactReturn(quotesByTime, newestTime, price, days) {
@@ -146,7 +146,8 @@ function resetResearch(quote) {
   put('#chart', '');
   put('#returns', '');
   put('#research', '');
-  $('#resale').hidden = quote == null;
+  $('#resale').hidden = $('#saleJump').hidden = quote == null;
+  $('#advancedPanel').hidden = true;
   $('#salePrice').value = quote ?? '';
   $('#saleCost').value = $('#cost').value;
   $('#saleFees').value = fees();
@@ -160,14 +161,14 @@ function updateResale() {
   const shipping = $('#saleShipping').valueAsNumber;
   const cost = $('#saleCost').valueAsNumber;
   if (!(price >= 0 && fee >= 0 && fee <= 1 && shipping >= 0)) {
-    put('#saleResult', 'Enter a sale price, fees from 0–100%, and your shipping cost.');
+    put('#saleResult', 'Enter a sale price, a fee from 0 to 100%, and your shipping cost.');
     return;
   }
   const net = price * (1 - fee) - shipping;
-  const figures = [['Net proceeds', signed(net, false).replace(/^\+/, '')]];
+  const figures = [['You would get', signed(net, false).replace(/^\+/, '')]];
   if (cost >= 0) {
-    figures.push(['Net profit / loss', signed(net - cost, false)]);
-    figures.push(['Break-even sale price', fee < 1 ? money(Math.ceil(100 * (cost + shipping) / (1 - fee) - 1e-8) / 100) : '—']);
+    figures.push(['Gain or loss', signed(net - cost, false)]);
+    figures.push(['Price to get your money back', fee < 1 ? money(Math.ceil(100 * (cost + shipping) / (1 - fee) - 1e-8) / 100) : '—']);
   }
   $('#saleResult').innerHTML = cells(figures);
 }
@@ -175,7 +176,7 @@ function updateResale() {
 function render(rows) {
   const quotes = normalizeQuotes(rows);
   if (!quotes.length) {
-    setVerdict('No signal', 'This printing and finish has no valid history.');
+    setVerdict('No advice yet', 'There are no usable daily prices for this version.');
     return;
   }
   const [date, price] = quotes.at(-1);
@@ -198,23 +199,23 @@ function render(rows) {
   const studies = indicators(dailyPrices);
   const signal = isStale(date) ? null : tradeSignal(dailyPrices, studies);
   put('#price', money(price));
-  put('#source', 'TCGplayer retail · ' + date + ' UTC');
+  put('#source', 'Updated ' + shortDate(date) + ' · TCGplayer');
   if (signal) setVerdict(signal.title, signal.reason, signal.type);
-  else if (isStale(date)) setVerdict('Stale data', 'The last quote is more than four days old. A fresh quote is needed for a trade signal.');
-  else setVerdict('Limited history', 'This finish has ' + consecutive + ' consecutive daily quotes. A trade signal needs 31.');
+  else if (isStale(date)) setVerdict('Older price', 'The last price is more than four days old. Check again after prices update.');
+  else setVerdict('No advice yet', 'Advice needs about a month of daily prices for this version. You can still see the price history below.');
 
   const priceByDate = new Map(quotes.map(([d, p]) => [Date.parse(d), p]));
   const windowReturns = [1, 7, 30, 90].map(days => exactReturn(priceByDate, newestTime, price, days));
   $('#returns').innerHTML = windowReturns.map((change, i) =>
-    '<div><small>' + [1, 7, 30, 90][i] + 'D</small><b class="' +
+    '<div><small>' + dayLabel([1, 7, 30, 90][i]) + '</small><b class="' +
     (change > 0 ? 'up' : change < 0 ? 'down' : '') + '">' +
     (change == null ? '—' : pct(change)) + '</b></div>'
   ).join('');
 
-  $('#chart').innerHTML = '<div id="plotbox"><div class="chart-header row"><h3>Price history</h3><button id="expand" type="button">Expand</button></div><div class="strip" id="ranges"></div><div id="readout"></div><div id="plot" tabindex="0" aria-label="Price chart. Use the left and right arrows to review daily quotes."></div><div id="legend"></div><div class="strip" id="studies"></div><div class="strip" id="compare"></div><small id="chartCoverage"></small></div>';
+  $('#chart').innerHTML = '<div id="plotbox" class="surface"><div class="chart-header row"><h2>Price over time</h2><button id="expand" type="button" aria-expanded="false">Full screen</button></div><div class="strip" id="ranges" aria-label="Chart time range"></div><div id="readout"></div><div id="plot" tabindex="0" aria-label="Price chart. Use left and right arrows to see daily prices."></div><div id="legend"></div><small class="chart-help" id="chartCoverage"></small><details id="chartTools" class="inline-details"><summary>More chart tools</summary><div class="strip" id="studies"></div><div class="strip" id="compare"></div></details></div>';
   $('#expand').onclick = () => {
     const expanded = $('#plotbox').classList.toggle('big');
-    put('#expand', expanded ? 'Close' : 'Expand');
+    put('#expand', expanded ? 'Close full screen' : 'Full screen');
     $('#expand').setAttribute('aria-expanded', expanded);
   };
 
@@ -225,18 +226,18 @@ function render(rows) {
     maxDrawdown = Math.min(maxDrawdown, 100 * (price / peak - 1));
   }
   const tech = [
-    ['Archive low / high', money(Math.min(...allPrices)) + ' / ' + money(Math.max(...allPrices))],
-    ['Archive max drawdown', pct(maxDrawdown)],
+    ['Lowest / highest price', money(Math.min(...allPrices)) + ' / ' + money(Math.max(...allPrices))],
+    ['Biggest drop from a high', pct(maxDrawdown)],
   ];
-  if (studies.rsi != null) tech.push(['RSI · 14', studies.rsi.toFixed(1)]);
-  if (studies.macd != null) tech.push(['MACD histogram', studies.macd.toFixed(3)]);
-  if (studies.volatility != null) tech.push(['Daily volatility · 30', studies.volatility.toFixed(2) + '%']);
+  if (studies.rsi != null) tech.push(['Strength of the trend (RSI)', studies.rsi.toFixed(1)]);
+  if (studies.macd != null) tech.push(['Change in momentum (MACD)', studies.macd.toFixed(3)]);
+  if (studies.volatility != null) tech.push(['Typical daily swings (30 days)', studies.volatility.toFixed(2) + '%']);
   if (studies.bandDeviation != null) {
     const center = studies.sma(20);
-    tech.push(['Bollinger Bands · 20', money(center - 2 * studies.bandDeviation) + ' – ' + money(center + 2 * studies.bandDeviation)]);
+    tech.push(['20-day price bands (Bollinger)', money(center - 2 * studies.bandDeviation) + ' – ' + money(center + 2 * studies.bandDeviation)]);
   }
   for (const n of [7, 30, 50, 200]) {
-    if (studies.sma(n) != null) tech.push(['SMA · ' + n + 'D', money(studies.sma(n))]);
+    if (studies.sma(n) != null) tech.push([n + '-day average price', money(studies.sma(n))]);
   }
 
   const benchmark = new Map(board?.index || []);
@@ -253,50 +254,51 @@ function render(rows) {
     const aMean = avg(a);
     const bMean = avg(b);
     const divisor = dev(a) * dev(b);
-    if (divisor) tech.push(['Market correlation', (avg(a.map((x, i) => (x - aMean) * (b[i] - bMean))) / divisor).toFixed(2)]);
+    if (divisor) tech.push(['How closely it follows the market', (avg(a.map((x, i) => (x - aMean) * (b[i] - bMean))) / divisor).toFixed(2)]);
   }
 
   const card = cards[$('#edition').selectedIndex];
   const regular = Number(card.prices?.usd);
   const foil = Number(card.prices?.usd_foil);
   const legalities = card.legalities || {};
+  $('#advancedPanel').hidden = false;
+  $('#advancedPanel').open = false;
   $('#research').innerHTML =
-    '<details class="research-panel"><summary>Technical indicators</summary>' + cells(tech) +
-    '<small>Indicators use consecutive daily quotes for this printing and finish.</small></details>' +
-    '<details class="research-panel"><summary>Card fundamentals</summary>' +
+    '<details class="research-panel"><summary>Price indicators</summary>' + cells(tech) +
+    '<small>These numbers use daily prices for the set and foil type you selected.</small></details>' +
+    '<details class="research-panel"><summary>More about this card</summary>' +
     cells([
-      ['English printings', cards.filter(c => c.lang === 'en').length || cards.length],
+      ['English versions', cards.filter(c => c.lang === 'en').length || cards.length],
       ['Latest release', cards[0].released_at || '—'],
       ['Reserved List', card.reserved ? 'Yes' : 'No'],
-      ['EDHREC rank', card.edhrec_rank || '—'],
-      ['Foil premium', regular && foil ? pct(100 * (foil / regular - 1)) : '—'],
+      ['Commander popularity rank (EDHREC)', card.edhrec_rank || '—'],
+      ['Foil price difference', regular && foil ? pct(100 * (foil / regular - 1)) : '—'],
       ['Rarity', card.rarity || '—']
     ]) + '<small>' + ['commander', 'modern', 'legacy', 'standard', 'pioneer'].map(k =>
       k.toUpperCase() + ' ' + escapeHTML(legalities[k] || '—')
     ).join(' · ') + '</small></details>' +
-    '<details class="research-panel"><summary>Historical signal test</summary><div class="strip" id="horizons"></div><div id="result"></div></details>';
+    '<details class="research-panel"><summary>See how this advice did in the past</summary><div class="strip" id="horizons"></div><div id="result"></div></details>';
 
   function showTest(horizon) {
     put('#horizons', '');
     for (const days of [14, 30, 90, 180]) {
-      button('#horizons', days + 'D', () => showTest(days), days === horizon);
+      button('#horizons', dayLabel(days), () => showTest(days), days === horizon);
     }
     const { signals, holds, sellCount, sellWins, indexReturns } = signalBacktest(quotes, horizon, fees() / 100, benchmark);
     if (!signals.length) {
-      put('#result', 'Needs 31 consecutive daily quotes through a signal date and another quote ' + horizon + ' days later.');
+      put('#result', 'There aren’t enough daily prices to see how this advice would have worked over ' + dayLabel(horizon) + '.');
       return;
     }
     const results = [
-      ['Trade signal · average', pct(avg(signals))],
-      ['Always hold · average', pct(avg(holds))],
-      ['Worst signal result', pct(Math.min(...signals))]
+      ['Followed the advice', pct(avg(signals))],
+      ['Kept the card', pct(avg(holds))],
+      ['Worst result following the advice', pct(Math.min(...signals))]
     ];
-    if (indexReturns.length === signals.length) results.push(['Index · average', pct(avg(indexReturns))]);
-    const sellSummary = sellCount ? sellWins + ' of ' + sellCount + ' sell calls beat holding through the window.'
-      : 'No sell calls in these windows.';
-    $('#result').innerHTML = cells(results) + '<small>' + signals.length + ' non-overlapping windows. ' +
-      sellSummary + ' Both approaches account for ' +
-      fees() + '% selling fees. The index uses gross quote returns.</small>';
+    if (indexReturns.length === signals.length) results.push(['Overall market', pct(avg(indexReturns))]);
+    const sellSummary = sellCount ? sellWins + ' of ' + sellCount + ' sell suggestions did better than keeping the card.'
+      : 'The app didn’t suggest selling in those periods.';
+    $('#result').innerHTML = cells(results) + '<small>' + signals.length + ' separate periods tested. ' +
+      sellSummary + ' Card results include a ' + fees() + '% selling fee.</small>';
   }
 
   showTest(30);
@@ -318,7 +320,7 @@ function drawPriceChart() {
   put('#ranges', '');
   put('#studies', '');
   put('#compare', '');
-  for (const [days, label] of [[1, '1D'], [7, '7D'], [30, '30D'], [90, '90D'], [180, '180D'], [365, '1Y'], [1825, '5Y'], [Infinity, 'All']]) {
+  for (const [days, label] of [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [180, '180 days'], [365, '1 year'], [1825, '5 years'], [Infinity, 'All time']]) {
     if (days !== Infinity && days > archiveDays) continue;
     button('#ranges', label, () => {
       chartSpan = days;
@@ -327,29 +329,29 @@ function drawPriceChart() {
     }, days === chartSpan);
   }
 
-  for (const [label, minimum] of [['Price', 1], ['SMA', 7], ['Bands', 20], ['Index', 1]]) {
+  for (const [label, title, minimum] of [['Price', 'Price only', 1], ['SMA', 'Moving averages', 7], ['Bands', 'Price bands', 20], ['Index', 'Compare market', 1]]) {
     if (label === 'Index' && !board?.index?.length) continue;
     if (minimum > Math.max(...chartRuns)) continue;
-    button('#studies', label, () => {
+    button('#studies', title, () => {
       chartStudy = label;
       drawPriceChart();
     }, label === chartStudy);
   }
 
   const activeDays = chartSpan === Infinity ? maxDays : chartSpan;
-  if (activeDays < maxDays && startTime > firstTime) button('#studies', '‹ Earlier', () => {
+  if (activeDays < maxDays && startTime > firstTime) button('#studies', '‹ Earlier dates', () => {
     chartOffset = Math.min(maxDays, chartOffset + activeDays);
     drawPriceChart();
   });
-  if (chartOffset > 0) button('#studies', 'Later ›', () => {
+  if (chartOffset > 0) button('#studies', 'Later dates ›', () => {
     chartOffset = Math.max(0, chartOffset - activeDays);
     drawPriceChart();
   });
-  if (activeDays > 1) button('#studies', '+ Zoom', () => {
+  if (activeDays > 1) button('#studies', 'Zoom in', () => {
     chartSpan = Math.max(1, Math.floor(activeDays / 2));
     drawPriceChart();
   });
-  if (activeDays < maxDays) button('#studies', '− Zoom', () => {
+  if (activeDays < maxDays) button('#studies', 'Zoom out', () => {
     chartSpan = Math.min(maxDays, activeDays * 2);
     chartOffset = Math.min(chartOffset, maxDays - chartSpan);
     drawPriceChart();
@@ -357,9 +359,9 @@ function drawPriceChart() {
 
   if (saved.length) {
     const compare = document.createElement('select');
-    compare.setAttribute('aria-label', 'Compare with watched card');
-    compare.add(new Option('Compare with watchlist…', ''));
-    saved.forEach((card, i) => compare.add(new Option(card.n + ' · ' + card.s + ' #' + card.num + ' ' + card.f, i)));
+    compare.setAttribute('aria-label', 'Compare with a saved card');
+    compare.add(new Option('Compare with a saved card…', ''));
+    saved.forEach((card, i) => compare.add(new Option(card.n + ' · ' + card.s + ' #' + card.num + ' · ' + finishLabel(card.f), i)));
     compare.onchange = async () => {
       const card = saved[compare.value];
       const token = seq;
@@ -373,25 +375,26 @@ function drawPriceChart() {
         chartStudy = 'Compare';
         drawPriceChart();
       } catch {
-        if (token === seq) put('#legend', 'No comparable quotes for that printing and finish.');
+        if (token === seq) put('#legend', 'No comparable prices for that version.');
       }
     };
     $('#compare').append(compare);
   }
 
   const periodDays = (endTime - startTime) / day + 1;
-  put('#chartCoverage', visible.length + ' of ' + periodDays + ' daily quotes in view · ' +
-    chartQuotes.length + ' in archive' + (visible.length < periodDays ? ' · gaps shown' : ''));
+  put('#chartCoverage', visible.length < periodDays ?
+    visible.length + ' of ' + periodDays + ' daily prices available. Gaps show missing prices.' :
+    'Select a date on the chart to see its price.');
   if (!visible.length) {
     put('#readout', quoteDate(startTime) + ' to ' + quoteDate(endTime));
-    put('#plot', 'No quotes in this window.');
+    put('#plot', 'No prices in this date range.');
     put('#legend', '');
     $('#plot').onpointerdown = $('#plot').onpointermove = $('#plot').onkeydown = null;
     return;
   }
 
-  const color = '#53ecc0';
-  let lines = [{ values: prices, color, name: 'Quote' }];
+  const color = '#11795e';
+  let lines = [{ values: prices, color, name: 'Price' }];
   let percentScale = false;
   let note = '';
   if (chartStudy === 'Compare' || chartStudy === 'Index') {
@@ -402,16 +405,16 @@ function drawPriceChart() {
       percentScale = true;
       lines = [
         { values: visible.map(row => other.has(row.date) ? 100 * (row.price / base.price - 1) : null), color, name: 'Card' },
-        { values: visible.map(row => other.has(row.date) ? 100 * (other.get(row.date) / other.get(base.date) - 1) : null), color: '#ffa959', name: chartStudy === 'Index' ? 'Market index' : peerLabel }
+        { values: visible.map(row => other.has(row.date) ? 100 * (other.get(row.date) / other.get(base.date) - 1) : null), color: '#99551d', name: chartStudy === 'Index' ? 'Market average' : peerLabel }
       ];
-      note = ' · common base ' + base.date;
+      note = ' · Compared from ' + shortDate(base.date);
     } else {
-      note = ' · comparison needs two shared quote dates';
+      note = ' · Two shared price dates are needed to compare';
     }
   } else if (chartStudy !== 'Price') {
     const overlays = chartStudy === 'Bands'
-      ? [[20, '#80abff', 2], [20, '#ffa959', -2]]
-      : [[7, '#ffa959', 0], [30, '#80abff', 0], [50, '#e38eff', 0], [200, '#ddd', 0]];
+      ? [[20, '#3466a6', 2], [20, '#99551d', -2]]
+      : [[7, '#99551d', 0], [30, '#3466a6', 0], [50, '#7b49a2', 0], [200, '#4e685d', 0]];
     for (const [period, stroke, multiplier] of overlays) {
       const values = visible.map(({ i }) => {
         if (chartRuns[i] < period) return null;
@@ -419,7 +422,7 @@ function drawPriceChart() {
         return avg(sample) + (multiplier ? multiplier * dev(sample) : 0);
       });
       if (values.some(Number.isFinite)) {
-        const name = multiplier ? (multiplier > 0 ? 'Upper band' : 'Lower band') : 'SMA ' + period;
+        const name = multiplier ? (multiplier > 0 ? 'Upper band' : 'Lower band') : period + '-day avg.';
         lines.push({ values, color: stroke, name });
       }
     }
@@ -434,7 +437,7 @@ function drawPriceChart() {
   const x = time => 10 + 385 * (time - from) / milliseconds;
   const y = value => 16 + 169 * (high - value) / (high - low);
   const fmt = value => percentScale ? pct(value) : money(value);
-  let svg = '<svg viewBox="0 0 494 224" role="img" aria-label="Historical daily quotes">';
+  let svg = '<svg viewBox="0 0 494 224" role="img" aria-label="Daily card prices">';
   for (let i = 0; i < 5; i++) {
     const value = low + (high - low) * i / 4;
     svg += '<path class="chart-grid" d="M10 ' + y(value) + 'H395"/><text x="405" y="' +
@@ -454,14 +457,14 @@ function drawPriceChart() {
     svg += '<path class="quote-line" fill="none" stroke="' + line.color + '" d="' + commands.join(' ') + '"/>';
   }
   $('#plot').innerHTML = svg + '<path id="cursor" class="chart-cursor"/><g class="chart-axis"><text x="10" y="210">' +
-    quoteDate(startTime) + '</text><text x="395" y="210" text-anchor="end">' + quoteDate(endTime) + '</text></g></svg>';
+    shortDate(quoteDate(startTime)) + '</text><text x="395" y="210" text-anchor="end">' + shortDate(quoteDate(endTime)) + '</text></g></svg>';
   const dateIndex = new Map(visible.map((row, i) => [row.time, i]));
   let selectedTime = visible.at(-1).time;
   function selectDate(time) {
     selectedTime = time;
     $('#cursor').setAttribute('d', 'M' + x(time) + ' 10V190');
     const index = dateIndex.get(time);
-    put('#readout', quoteDate(time) + ' · ' + (index == null ? 'No quote' : money(prices[index])));
+    put('#readout', shortDate(quoteDate(time)) + ' · ' + (index == null ? 'No price' : money(prices[index])));
     $('#legend').innerHTML = lines.map(line => {
       const value = index == null ? null : line.values[index];
       return '<span style="color:' + line.color + '">' + escapeHTML(line.name) + ' ' + (value == null ? '—' : fmt(value)) + '</span>';
