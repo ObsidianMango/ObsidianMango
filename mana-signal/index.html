@@ -8,7 +8,7 @@
   <title>Mana Signal | Magic card prices</title>
   <link rel="icon" href="./mark.svg">
   <link rel="manifest" href="./manifest.webmanifest?v=light">
-  <link rel="stylesheet" href="./app.css?v=light">
+  <link rel="stylesheet" href="./app.css?v=tcg-links">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -137,7 +137,10 @@
       <div class="card-identification">
         <small id="setname"></small>
         <h1 id="cardTitle"></h1>
-        <a id="detail" target="_blank" rel="noopener noreferrer">View on Scryfall ↗</a>
+        <div class="card-links">
+          <a id="detail" target="_blank" rel="noopener noreferrer">View on Scryfall ↗</a>
+          <a id="tcgLink" target="_blank" rel="noopener noreferrer">View on TCGplayer ↗</a>
+        </div>
       </div>
       <div class="version-fields">
         <label class="field edition-field">Choose your set<select id="edition" aria-label="Set and card number"></select></label>
@@ -376,6 +379,24 @@ $('#manual').onsubmit=e=>{
  clearPrintingContext()
  renderManual([...$('#manual').querySelectorAll('input')].map((el,i)=>[quoteDate(Date.now()-[30,7,0][i]*day),Number(el.value)]))
 }
+function setTCGLink(card, finish) {
+ const etched = finish === 'etched'
+ const productId = etched
+   ? card.tcgplayer_etched_id ?? (card.finishes.length === 1 ? card.tcgplayer_id : null)
+   : card.tcgplayer_id
+ const hasProduct = Number.isSafeInteger(productId) && productId > 0
+ const url = new URL(hasProduct ? '/product/' + productId : '/search/magic/product', 'https://www.tcgplayer.com')
+ if (hasProduct) {
+   if (card.lang === 'en') url.searchParams.set('Language', 'English')
+   if (!etched) url.searchParams.set('Printing', finish === 'foil' ? 'Foil' : 'Normal')
+ } else {
+   url.searchParams.set('q', card.name)
+   url.searchParams.set('view', 'grid')
+ }
+ $('#tcgLink').href = url.href
+ put('#tcgLink', hasProduct ? 'View on TCGplayer ↗' : 'Search TCGplayer ↗')
+}
+
 function show(f){
  $('#manual').reset()
  let c=cards[$('#edition').selectedIndex],id=++seq
@@ -388,6 +409,7 @@ function show(f){
  $('#art').onerror=()=>{ $('#art').onerror=null; $('#art').src='mark.svg' }
  $('#art').src=c.image_uris?.normal||c.card_faces?.[0]?.image_uris?.normal||'mark.svg'
  put('#cardTitle',c.name);put('#setname',c.set.toUpperCase()+' #'+c.collector_number);$('#detail').href=c.scryfall_uri||'https://scryfall.com/card/'+c.set+'/'+c.collector_number
+ setTCGLink(c,f)
  put('#finish','');for(let t of c.finishes)button('#finish',finishLabel(t),()=>show(t),f===t)
  const estimate=Number(c.prices?.[{nonfoil:'usd',foil:'usd_foil',etched:'usd_etched'}[f]])||null
  put('#price','—')
