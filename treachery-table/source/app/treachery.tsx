@@ -139,6 +139,9 @@ function Cover({ joining }: { joining: boolean }) {
         <div className="cover-caption"><span /> Commander · Hidden roles</div>
         <h1>{joining ? "Take your seat." : <>Deal in <em>secret.</em></>}</h1>
         <p>{joining ? "Your card will be dealt to this phone." : "One invite for the table. One secret identity for each player."}</p>
+        {!joining && <a className="button secondary cover-preview" href="?preview=1">
+          <Eye size={17} aria-hidden="true" /> Preview cards
+        </a>}
       </div>
     </section>
   );
@@ -165,6 +168,92 @@ function CardDisplay({ card, visibleToTable }: { card: Card | null; visibleToTab
         Card &amp; abilities <ExternalLink size={14} aria-hidden="true" />
       </a>}
     </div>
+  );
+}
+
+function IdentityView({ card, visibleToTable, busy = "", onPeek, onUnveil }: {
+  card: Card | null;
+  visibleToTable: boolean;
+  busy?: string;
+  onPeek: () => void;
+  onUnveil: () => void;
+}) {
+  return <>
+    <div className="play-card-area"><CardDisplay card={card} visibleToTable={visibleToTable} /></div>
+    {!visibleToTable && <div className="identity-controls">
+      <button className="button primary" disabled={Boolean(busy)} onClick={onPeek}>
+        {card ? <EyeOff size={19} /> : <Eye size={19} />}
+        {busy === "peek" ? "Opening…" : card ? "Hide my card" : "Peek privately"}
+      </button>
+      <button className="button secondary" disabled={Boolean(busy)} onClick={onUnveil}>Unveil to table</button>
+    </div>}
+  </>;
+}
+
+const EXAMPLE_IDENTITIES = {
+  leader: "The Lich Queen",
+  guardian: "The Bodyguard",
+  assassin: "The Pyromancer",
+  traitor: "The Banisher",
+} satisfies Record<Role, string>;
+
+function CardPreview() {
+  const [role, setRole] = useState<Role>("guardian");
+  const [mode, setMode] = useState<DeckMode>("identities");
+  const [face, setFace] = useState<"down" | "private" | "up">("down");
+  const visibleToTable = role === "leader" || face === "up";
+  const title = mode === "identities" ? EXAMPLE_IDENTITIES[role] : ROLE_INFO[role].title;
+  const oracle = mode === "identities"
+    ? "https://mtgtreachery.net/rules/oracle/?card=" + title.toLowerCase().replaceAll(" ", "-")
+    : undefined;
+  const shown = visibleToTable || face === "private" ? { role, title, oracle } : null;
+
+  return (
+    <main className="table-main card-preview">
+      <div className="table-heading">
+        <div>
+          <h1>Card preview</h1>
+          <p>Try a private peek and an unveil on your own.</p>
+        </div>
+        <a className="text-button preview-back" href="./">Back to setup</a>
+      </div>
+      <section className="identity-panel panel" aria-label="Sample identity card">
+        <div className="preview-settings">
+          <label className="field">
+            <span>Role</span>
+            <span className="select-wrap">
+              <select value={role} onChange={(event) => {
+                setRole(event.target.value as Role);
+                setFace("down");
+              }}>
+                {ROLES.map((role) => <option key={role} value={role}>{ROLE_INFO[role].title}</option>)}
+              </select>
+              <ChevronDown size={17} aria-hidden="true" />
+            </span>
+          </label>
+          <label className="field">
+            <span>Card set</span>
+            <span className="select-wrap">
+              <select value={mode} onChange={(event) => {
+                setMode(event.target.value as DeckMode);
+                setFace("down");
+              }}>
+                <option value="identities">Named identities</option>
+                <option value="roles">Roles only</option>
+              </select>
+              <ChevronDown size={17} aria-hidden="true" />
+            </span>
+          </label>
+        </div>
+        <IdentityView card={shown} visibleToTable={visibleToTable}
+          onPeek={() => setFace(face === "private" ? "down" : "private")}
+          onUnveil={() => setFace("up")} />
+        {role === "leader" ? <p className="preview-reset hint">The Leader starts face up.</p> :
+          face === "up" && <div className="preview-reset">
+            <button className="button secondary" onClick={() => setFace("down")}>Turn face down</button>
+          </div>}
+      </section>
+    </main>
   );
 }
 
@@ -197,7 +286,7 @@ function SeatRow({ player, room, allowRemove, onRemove }: {
   );
 }
 
-export default function Treachery() {
+export default function Treachery({ preview = false }: { preview?: boolean }) {
   const [seats, setSeats] = useState(5);
   const [mode, setMode] = useState<DeckMode>("identities");
   const [invite, setInvite] = useState("");
@@ -250,12 +339,13 @@ export default function Treachery() {
   }, []);
 
   useEffect(() => {
+    if (preview) return;
     const code = normalizeCode(new URLSearchParams(location.search).get("room") ?? "");
     setRecent(readSaved(RECENT_ROOM));
     setCanShare(typeof navigator.share === "function");
     if (ROOM_CODE.test(code)) void enterInvite(code);
     else if (code) setRoomUrl("");
-  }, [enterInvite]);
+  }, [enterInvite, preview]);
 
   const activeCode = room?.code;
 
@@ -408,7 +498,7 @@ export default function Treachery() {
         </button>
       </header>
 
-      {!room ? (
+      {preview ? <CardPreview /> : !room ? (
         <main className="home-grid">
           <Cover joining={joining} />
           <section className="home-panel panel" aria-labelledby="setup-title">
@@ -487,16 +577,10 @@ export default function Treachery() {
                     <p className="hint">{remaining > 0 ? "Waiting for " + remaining + (remaining === 1 ? " more player." : " more players.") : "Everyone is seated. Ready to deal."}</p>
                   </> : <p className="guest-wait"><LockKeyhole size={17} /> Waiting for the host to deal.</p>}
                 </div>
-              </> : <>
-                <div className="play-card-area"><CardDisplay card={shownCard} visibleToTable={Boolean(own?.card)} /></div>
-                {!own?.card && <div className="identity-controls">
-                  <button className="button primary" disabled={Boolean(busy)} onClick={() => shownCard ? setPrivateCard(null) : act("peek")}>
-                    {shownCard ? <EyeOff size={19} /> : <Eye size={19} />}
-                    {busy === "peek" ? "Opening…" : shownCard ? "Hide my card" : "Peek privately"}
-                  </button>
-                  <button className="button secondary" disabled={Boolean(busy)} onClick={() => ask("unveil")}>Unveil to table</button>
-                </div>}
-              </>}
+              </> : (
+                <IdentityView card={shownCard} visibleToTable={Boolean(own?.card)} busy={busy}
+                  onPeek={() => shownCard ? setPrivateCard(null) : act("peek")} onUnveil={() => ask("unveil")} />
+              )}
               {error && <p className="error in-panel" role="alert">{error}</p>}
             </section>
             <section className="roster panel" aria-labelledby="roster-title">

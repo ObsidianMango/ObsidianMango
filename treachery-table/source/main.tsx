@@ -4,4 +4,5 @@ import "./app/globals.css";
 
 const mount = document.getElementById("app");
 if (!mount) throw new Error("The Treachery Table mount is missing.");
-createRoot(mount).render(<Treachery />);
+const preview = new URLSearchParams(location.search).get("preview") === "1";
+createRoot(mount).render(<Treachery preview={preview} />);
