@@ -1,5 +1,6 @@
-import { buildDen, dens } from "./cabal.js?v=3";
-import { toyWorkshop } from "./toys.js?v=3";
+import { buildDen, dens } from "./cabal.js?v=4";
+import { floodHalf, laneWidth, progress } from "./bosses.js?v=4";
+import { toyWorkshop } from "./toys.js?v=4";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -122,6 +123,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   const mascot = buildDuck(showcase);
   const template = mascot.clone();
   const ratModels = [-1, 0, 1, 2].map(rank => buildRat(new THREE.Group(), rank));
+  const copyModel = buildRat(new THREE.Group(), 1, true);
   const ratGroup = new THREE.Group();
   scene.add(ratGroup);
   const shield = new THREE.Mesh(new THREE.SphereGeometry(2.42, 18, 14), new THREE.MeshPhongMaterial({
@@ -144,6 +146,49 @@ export function makeWorld(canvas, container, reducedMotion) {
     scene.add(marker);
     return marker;
   });
+  const floorGeometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
+  function floorSignal() {
+    const material = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: {
+        tint: { value: new THREE.Color() }, strength: { value: 1 }, clock: { value: 0 },
+        fluid: { value: 0 }, flip: { value: 0 }
+      },
+      vertexShader: `varying vec2 tex;
+        void main() {
+          tex = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `varying vec2 tex;
+        uniform vec3 tint;
+        uniform float strength, clock, fluid, flip;
+        void main() {
+          float edge = min(min(tex.x, 1.0 - tex.x), min(tex.y, 1.0 - tex.y));
+          float border = 1.0 - smoothstep(0.015, 0.035, edge);
+          float bars = step(0.5, fract(tex.x * 8.0 + tex.y * 11.0 - clock * 0.75));
+          float opacity = 0.24 + 0.16 * bars + 0.44 * border;
+          vec3 ink = tint * (0.88 + 0.12 * bars);
+          if (fluid > 0.5) {
+            float u = mix(tex.y, 1.0 - tex.y, flip);
+            float wave = sin(38.0 * u + 6.0 * sin(tex.x * 9.0 + clock * 1.8) - clock * 9.0);
+            float foam = 1.0 - smoothstep(0.01, 0.086, u + sin(tex.x * 18.0 + clock * 4.0) * 0.019);
+            float ripple = smoothstep(0.76, 1.0, wave) * 0.23;
+            ink = mix(tint, vec3(1.0, 0.94, 0.62), foam * 0.76 + ripple);
+            opacity = 0.91;
+          }
+          gl_FragColor = vec4(ink, strength * opacity);
+          #include <colorspace_fragment>
+        }`
+    });
+    const mesh = new THREE.Mesh(floorGeometry, material);
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  }
+  const chargeLane = floorSignal();
+  const dryLane = floorSignal();
+  const wavesOfCheese = Array.from({ length: 4 }, floorSignal);
+  const floorSignals = [chargeLane, dryLane, ...wavesOfCheese];
   const sky = new THREE.Mesh(new THREE.SphereGeometry(105, 20, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } },
@@ -279,8 +324,8 @@ export function makeWorld(canvas, container, reducedMotion) {
     sky.visible = false;
     renderer.setClearColor(0x0c0c23);
     scene.fog.color.setHex(0x110d2c);
-    scene.fog.near = 31;
-    scene.fog.far = 58;
+    scene.fog.near = 46.5;
+    scene.fog.far = 83;
     sunlight.intensity = 1.63;
     rim.color.setHex(dens[rank].glow);
     Object.assign(sunlight.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24 });
@@ -290,19 +335,25 @@ export function makeWorld(canvas, container, reducedMotion) {
     const { add, bake } = batches();
     buildDen(rank, add, buildings);
     bake();
-    for (let i = 0; i <= 2 + rank; i++) {
+    const { hp, guards } = dens[rank];
+    const copies = rank === 1 ? 4 : 0;
+    for (let i = 0; i <= guards + copies; i++) {
       const boss = i === 0;
-      const mesh = ratModels[boss ? rank + 1 : 0].clone();
+      const copy = i > guards;
+      const mesh = (copy ? copyModel : ratModels[boss ? rank + 1 : 0]).clone();
       const shade = shadow.clone();
       mesh.castShadow = false;
-      mesh.scale.setScalar(boss ? 1.19 : 0.76);
-      shade.scale.setScalar(boss ? 1.05 : 0.62);
+      const royal = boss || copy;
+      const scale = boss && rank === 0 ? 1.34 : royal ? 1.19 : 0.76;
+      mesh.scale.setScalar(scale);
+      shade.scale.setScalar(royal ? 1.05 : 0.62);
       ratGroup.add(mesh, shade);
       rats.push({
-        type: boss ? "boss" : "guard", hp: boss ? 2 + rank : 1, shield: boss,
-        x: 0, z: 0, w: boss ? 3.2 : 2.02, d: boss ? 3.1 : 2, h: boss ? 4 : 2,
-        angle: boss ? Math.PI + 0.42 : (i - 1) * tau / (2 + rank),
-        direction: boss ? -1 : 1, yaw: 0, cooldown: 0, tumble: 0, mesh, shade
+        type: boss ? "boss" : copy ? "decoy" : "guard", hp: boss ? hp : copy ? 0 : 1,
+        active: !copy, shield: boss, scale,
+        x: 0, z: 0, w: royal ? 3.2 : 2.02, d: royal ? 3.1 : 2, h: royal ? rank === 1 ? 5.32 : 4.45 : 2.36,
+        angle: boss ? Math.PI + 0.42 : (i - 1) * tau / guards,
+        direction: boss ? -1 : 1, yaw: 0, cooldown: 0, tumble: 0, lean: 0, mesh, shade
       });
     }
     return buildings;
@@ -316,6 +367,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     shield.visible = false;
     beacon.visible = false;
     for (const marker of vatBeacons) marker.visible = false;
+    for (const signal of floorSignals) signal.visible = false;
     mascotRat = null;
     lookout = null;
   }
@@ -743,9 +795,12 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     for (const rat of rats) {
       const { mesh, shade } = rat;
-      const boss = rat.type === "boss";
-      if (boss) {
-        shield.visible = rat.shield;
+      if (!rat.active) {
+        mesh.visible = shade.visible = false;
+        continue;
+      }
+      if (rat.type === "boss") {
+        shield.visible = rat.shield && rat.hp > 0;
         shield.position.set(rat.x, 2.17, rat.z);
         hoop.rotation.set(1.22, Math.sin(t * 2) * 0.37, 0);
       }
@@ -757,17 +812,68 @@ export function makeWorld(canvas, container, reducedMotion) {
         mesh.position.set(rat.x + Math.sin(rat.yaw) * u * 4, 0.19 + 7 * Math.sin(u * Math.PI),
           rat.z + Math.cos(rat.yaw) * u * 4);
         mesh.rotation.x = u * tau * 1.7;
-        mesh.scale.setScalar((boss ? 1.19 : 0.76) * (1 - u * u));
+        mesh.scale.setScalar(rat.scale * (1 - u * u));
         continue;
       }
       const hop = reducedMotion ? 0 : Math.abs(Math.sin(t * 8 + rat.angle)) * 0.21;
+      mesh.visible = shade.visible = true;
+      mesh.scale.setScalar(rat.scale);
       mesh.position.set(rat.x, 0.15 + hop, rat.z);
-      mesh.rotation.set(boss && rat.cooldown > 0.31 ? -0.28 : 0, rat.yaw, hop * 0.41);
+      mesh.rotation.set(rat.lean, rat.yaw, hop * 0.41);
       shade.position.set(rat.x, 0.165, rat.z);
     }
   }
 
-  function render(player, elapsed, dt, mode, target, shake) {
+  function signal(mesh, t, color, x, z, w, d, yaw = 0, strength = 1, fluid = false, flip = false) {
+    if (w <= 0 || d <= 0) return;
+    mesh.visible = true;
+    mesh.position.set(x, fluid ? 0.205 : 0.162, z);
+    mesh.rotation.y = yaw;
+    mesh.scale.set(w, 1, d);
+    const u = mesh.material.uniforms;
+    u.tint.value.setHex(color);
+    u.strength.value = strength;
+    u.clock.value = t;
+    u.fluid.value = Number(fluid);
+    u.flip.value = Number(flip);
+  }
+
+  function drawFloor(fight, t) {
+    for (const mesh of floorSignals) mesh.visible = false;
+    if (!fight?.boss.hp) return;
+    if (fight.phase === "charge" || fight.phase === "rush") {
+      const { x, z, dx, dz, length, yaw } = fight.line;
+      signal(chargeLane, t, 0xff6328, x + dx * length / 2, z + dz * length / 2, 4.8, length, yaw);
+    }
+    const warning = fight.phase === "flood-warning";
+    if (!warning && fight.phase !== "pour" && fight.phase !== "drain") return;
+    const { axis, center } = fight.lane;
+    const full = floodHalf * 2;
+    if (fight.cross) {
+      signal(dryLane, t, 0x5cffe2, fight.escape.x, fight.escape.z, laneWidth, laneWidth, 0, 0.98);
+    } else {
+      signal(dryLane, t, 0x5cffe2, axis === "x" ? center : 0, axis === "x" ? 0 : center,
+        laneWidth, full, axis === "x" ? 0 : Math.PI / 2, 0.83);
+    }
+    const ratio = warning ? 1 : fight.phase === "pour" ? progress(fight) : 1 - progress(fight);
+    const depth = full * ratio;
+    let index = 0;
+    for (const stream of fight.cross ? [fight.lane, fight.cross] : [fight.lane]) {
+      const sideways = stream.axis === "x";
+      const flow = stream.direction * (depth / 2 - floodHalf);
+      for (let i = 0; i < 3; i++) {
+        if (i === stream.safe) continue;
+        const lane = (i - 1) * laneWidth;
+        signal(wavesOfCheese[index++], t, warning ? 0xea6b2b : 0xffb423,
+          sideways ? lane : flow, sideways ? flow : lane, laneWidth, depth, sideways ? 0 : Math.PI / 2,
+          1, !warning, sideways ? stream.direction < 0 : stream.direction > 0);
+      }
+    }
+  }
+
+  let zoom = 1;
+  let centerBias = 1;
+  function render(player, elapsed, dt, mode, target, shake, fight) {
     const menu = mode === "menu";
     const t = reducedMotion ? 0 : elapsed;
     pose(player, elapsed, menu, !reducedMotion, menu ? 6.03 : 0);
@@ -797,7 +903,10 @@ export function makeWorld(canvas, container, reducedMotion) {
         lookout.rotation.y = 0.85 + Math.sin(t * 3) * 0.27;
         beacon.scale.setScalar(1 + Math.sin(t * 5) * 0.09);
       }
-      if (den) drawRats(t, dt);
+      if (den) {
+        drawRats(t, dt);
+        drawFloor(fight, t);
+      }
       if (camera.view?.enabled) camera.clearViewOffset();
       for (const duck of ducks) {
         const phase = duck.phase;
@@ -808,15 +917,20 @@ export function makeWorld(canvas, container, reducedMotion) {
         duck.shadow.position.set(duck.x, 0.176, duck.z);
         duck.shadow.scale.setScalar(0.66 - hop * 0.16);
       }
-      const distance = narrow ? 20.8 : 14;
-      const rise = narrow ? 22.3 : 17.2;
+      const nextZoom = !fight ? 1 : narrow ? Math.max(1.17, Math.min(1.63, 0.72 / camera.aspect)) : 1.15;
+      const nextBias = fight?.phase === "decoys" || fight?.phase === "shuffle" ? (narrow ? 0.54 : 0.7) : 1;
+      const blend = needsCameraSnap || reducedMotion ? 1 : 1 - Math.exp(-5.8 * dt);
+      zoom += (nextZoom - zoom) * blend;
+      centerBias += (nextBias - centerBias) * blend;
+      const distance = (narrow ? 20.8 : 14) * zoom;
+      const rise = (narrow ? 22.3 : 17.2) * zoom;
       if (needsCameraSnap) {
         smoothedPosition.set(player.x, 0, player.z);
         needsCameraSnap = false;
       } else {
         smoothedPosition.lerp(point.set(player.x, 0, player.z), 1 - Math.exp(-11 * dt));
       }
-      gaze.copy(smoothedPosition);
+      gaze.copy(smoothedPosition).multiplyScalar(centerBias);
       gaze.y = 1.69;
       const wobble = reducedMotion ? 0 : shake;
       camera.position.copy(gaze).add(eye.set(
@@ -836,7 +950,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     if (mark.visible) {
       mark.position.set(target.x, 0.177, target.z);
       mark.scale.set(target.w * 0.57 + 0.16, target.d * 0.59 + 0.15, 1);
-      mark.material.color.setHex(player.charged || target.type === "duck" ? 0x82f8e9 : 0xffdb6c);
+      mark.material.color.setHex(player.charged || target.type === "duck" || target.type === "waypoint" ? 0x82f8e9 : 0xffdb6c);
     }
     updateEffects(dt);
     renderer.render(scene, camera);
@@ -851,13 +965,22 @@ export function makeWorld(canvas, container, reducedMotion) {
   const pointer = new THREE.Vector2();
   const bounds = new THREE.Box3();
   const contact = new THREE.Vector3();
-  function pickTarget(clientX, clientY) {
+  function aimRay(clientX, clientY) {
     pointer.set(clientX * 2 / width - 1, 1 - clientY * 2 / height);
     ray.setFromCamera(pointer, camera);
+  }
+  const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
+  function pickGround(clientX, clientY) {
+    aimRay(clientX, clientY);
+    if (!ray.ray.intersectPlane(floor, contact)) return null;
+    return { x: contact.x, z: contact.z };
+  }
+  function pickTarget(clientX, clientY) {
+    aimRay(clientX, clientY);
     let nearest;
     let depth = Infinity;
     for (const b of [...buildings, ...ducks, ...rats]) {
-      if (b.hp <= 0 || b.fly > 0) continue;
+      if (b.hp <= 0 || b.active === false || b.fly > 0) continue;
       const extra = b.type === "duck" ? 0.27 : 0.085;
       bounds.min.set(b.x - b.w / 2 - extra, 0, b.z - b.d / 2 - extra);
       bounds.max.set(b.x + b.w / 2 + extra, b.h + 0.57, b.z + b.d / 2 + extra);
@@ -871,5 +994,5 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     return nearest;
   }
-  return { load, enterDen, rats, resize, fitMenu, render, screenPoint, pickTarget, breakBuilding, crack, burst, ducks };
+  return { load, enterDen, rats, resize, fitMenu, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks };
 }

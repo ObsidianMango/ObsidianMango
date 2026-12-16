@@ -1,7 +1,19 @@
 export const dens = [
-  { name: "The Curd Works", boss: "Duke Gouda", stone: 0x334561, glow: 0x52ffbc, trim: 0x137e81 },
-  { name: "Fondue Falls", boss: "Duchess Brie", stone: 0x503750, glow: 0xff966e, trim: 0xc55565 },
-  { name: "The Grand Vault", boss: "King Roquefort", stone: 0x353062, glow: 0x89caff, trim: 0x7259bd }
+  {
+    name: "The Curd Works", boss: "Duke Gouda", time: 130, hp: 6, vats: 3, guards: 2,
+    stone: 0x334561, glow: 0x52ffbc, trim: 0x137e81,
+    tactic: "Step out of the charge lane. When Gouda hits the wall, smash him while he’s stunned."
+  },
+  {
+    name: "Fondue Falls", boss: "Duchess Brie", time: 135, hp: 5, vats: 4, guards: 3,
+    stone: 0x503750, glow: 0xff966e, trim: 0xc55565,
+    tactic: "Watch the copies shuffle. Tap the rat with the tall mint diamond. Hitting a copy costs 5 seconds."
+  },
+  {
+    name: "The Grand Vault", boss: "King Roquefort", time: 190, hp: 5, vats: 4, guards: 4,
+    stone: 0x353062, glow: 0x89caff, trim: 0x7259bd,
+    tactic: "Move into the marked dry lane before each pour. Dodge several waves, then smash the king."
+  }
 ];
 export const denLimit = 12;
 const tau = Math.PI * 2;
@@ -32,6 +44,10 @@ export function buildDen(rank, add, buildings) {
       }
       part("box", iron, i, 0.13, 12.93, 2.96, 0.22, 0.43);
       part("box", glow, i, 0.25, 12.93, 2.55, 0.036, 0.14);
+      if (rank === 0 && Math.abs(i) <= 12) {
+        part("box", 0xc85e37, i, 0.55, 12.96, 2.64, 0.64, 0.55);
+        part("box", 0xffae48, i, 0.75, 12.64, 2.3, 0.2, 0.21);
+      }
       if (i % 6 === 0) {
         part("box", black, i, back ? 2.7 : 0, 17.21, 1.09, back ? 8 : 1.55, 1.3);
         part("cylinder", brass, i, back ? 2.6 : 0, 16.47, 0.71, back ? 7.1 : 1.7, 0.71);
@@ -48,13 +64,27 @@ export function buildDen(rank, add, buildings) {
       }
       for (const sign of [-1, 1]) part("ball", 0xff4055, x + sign * 0.36, 2.31, 16.72, 0.41, 0.29, 0.18);
     }
+    if (rank === 1) {
+      for (const x of [-7.3, 0, 7.3]) {
+        part("round", brass, x, 2.32, 15.3, 2.13, 3.82, 0.48);
+        part("round", 0xc35cd9, x, 2.36, 14.99, 1.79, 3.38, 0.28);
+        part("box", 0xf9b4f6, x - 0.33, 2.38, 14.83, 0.12, 2.95, 0.065);
+      }
+    }
+    if (rank === 2) {
+      for (const x of [-8, 0, 8]) {
+        part("cylinder", 0xbb893d, x, 2.43, 15.47, 1.9, 4.8, 1.9);
+        part("box", black, x, 0.92, 14.19, 2.35, 1.48, 2.29);
+        part("clockFace", 0xffa641, x, 1.02, 12.98, 1.26, 1.32, 0.18);
+      }
+    }
   }
   for (const [x, z] of [[-10, 0], [10, 0], [0, 10], [0, -10]]) {
     for (let j = -3; j <= 3; j++) add("box", black, x + j * 0.24, 0.146, z, 0.13, 0.008, 1.47);
   }
   // Vats sit outside the circular rat patrol lanes.
   const points = [[-5.9, 6.2], [5.9, -6.2], [-6.7, -6], [6.7, 6]];
-  for (const [x, z] of points.slice(0, 2 + rank)) {
+  for (const [x, z] of points.slice(0, dens[rank].vats)) {
     const vat = { type: "vat", x, z, w: 3, d: 3, h: 3.25, color: 0xffbd26, hp: 1, parts: [] };
     buildings.push(vat);
     const place = (kind, color, dx, y, dz, w, h, d, yaw = 0) =>
@@ -76,13 +106,13 @@ export function buildDen(rank, add, buildings) {
   }
 }
 
-export function patrol(rats, player, dt, rank, caught) {
+export function patrol(rats, player, dt, fighting, caught) {
   for (const rat of rats) {
-    if (rat.hp <= 0) continue;
-    rat.cooldown = Math.max(0, rat.cooldown - dt);
     const boss = rat.type === "boss";
+    if (rat.hp <= 0 || rat.type === "decoy" || (boss && fighting)) continue;
+    rat.cooldown = Math.max(0, rat.cooldown - dt);
     const close = Math.hypot(rat.x - player.x, rat.z - player.z) < 4;
-    const speed = boss ? (rat.shield ? 0.41 : 0.86 + rank * 0.19) : 0.79;
+    const speed = boss ? 0.41 : 0.79;
     rat.angle += rat.direction * speed * dt * (rat.cooldown > 0 ? 1.78 : 1);
     const radius = boss ? 4.7 + Math.sin(rat.angle * 3) * 0.49 : 2.85 + Math.sin(rat.angle * 2) * 1.46;
     rat.x = Math.sin(rat.angle) * radius;
