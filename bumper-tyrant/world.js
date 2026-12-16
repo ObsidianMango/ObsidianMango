@@ -1,6 +1,6 @@
 import { buildDen, dens } from "./cabal.js?v=4";
 import { floodHalf, laneWidth, progress } from "./bosses.js?v=4";
-import { toyWorkshop } from "./toys.js?v=5";
+import { toyWorkshop } from "./toys.js?v=6";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -95,7 +95,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     clockFace: new THREE.CylinderGeometry(0.5, 0.5, 1, 20).rotateX(Math.PI / 2)
   };
   const matte = new THREE.MeshLambertMaterial();
-  const { buildBaron, buildDuck, buildRat } = toyWorkshop(THREE, shapes);
+  const { buildBaron, buildDuck, buildRat, buildStreetRat } = toyWorkshop(THREE, shapes);
   const city = new THREE.Group();
   scene.add(city);
   let cityMeshes = {};
@@ -137,7 +137,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   const rats = [];
   let den = false;
   let mascotRat;
-  let lookout;
+  let hatch = null;
   const beacon = new THREE.Mesh(new THREE.RingGeometry(1.97, 2.14, 30),
     new THREE.MeshBasicMaterial({ color: 0xce62ff, side: THREE.DoubleSide }));
   beacon.rotation.x = -Math.PI / 2;
@@ -147,6 +147,50 @@ export function makeWorld(canvas, container, reducedMotion) {
     scene.add(marker);
     return marker;
   });
+  const hatchGroup = new THREE.Group();
+  hatchGroup.visible = false;
+  scene.add(hatchGroup);
+  function hatchPart(parent, shape, color, x, y, z, w, h, d) {
+    const part = new THREE.Mesh(shapes[shape], new THREE.MeshLambertMaterial({ color }));
+    part.position.set(x, y, z);
+    part.scale.set(w, h, d);
+    parent.add(part);
+  }
+  hatchPart(hatchGroup, "cylinder", 0xba813d, 0, 0.12, 0, 3.54, 0.21, 3.54);
+  hatchPart(hatchGroup, "cylinder", 0x203247, 0, 0.24, 0, 3.18, 0.17, 3.18);
+  hatchPart(hatchGroup, "cylinder", 0x0c1024, 0, 0.338, 0, 2.7, 0.04, 2.7);
+  for (let step = 0; step < 5; step++) {
+    hatchPart(hatchGroup, "box", step % 2 ? 0x384b64 : 0x455f75, 0, 0.368,
+      -0.88 + step * 0.35, 1.58 - step * 0.16, 0.072, 0.15);
+  }
+  for (let i = 0; i < 8; i++) {
+    const angle = i * tau / 8;
+    hatchPart(hatchGroup, "ball", 0xffda69, Math.sin(angle) * 1.52, 0.36, Math.cos(angle) * 1.52,
+      0.16, 0.14, 0.16);
+  }
+  const hinge = new THREE.Group();
+  hinge.position.set(0, 0.36, -1.5);
+  hatchGroup.add(hinge);
+  hatchPart(hinge, "cylinder", 0x576880, 0, 0.09, 1.5, 3.02, 0.2, 3.02);
+  hatchPart(hinge, "cylinder", 0x293c52, 0, 0.207, 1.5, 2.83, 0.06, 2.83);
+  for (let i = -2; i <= 2; i++) {
+    hatchPart(hinge, "box", 0x75889a, 0, 0.252, 1.5 + i * 0.29, 1.62 - Math.abs(i) * 0.18, 0.061, 0.11);
+  }
+  hatchPart(hinge, "box", 0xe6a34a, 0, 0.27, 2.65, 0.54, 0.1, 0.22);
+
+  const streetRatLimit = 38;
+  const streetRats = [];
+  const critter = buildStreetRat(new THREE.Group());
+  const ratBodies = new THREE.InstancedMesh(critter.body.geometry, critter.body.material, streetRatLimit);
+  const ratTails = new THREE.InstancedMesh(critter.tail.geometry, critter.tail.material, streetRatLimit);
+  const ratPaws = new THREE.InstancedMesh(shapes.ball, new THREE.MeshLambertMaterial({ color: 0xea9cab }), streetRatLimit * 4);
+  for (const mesh of [ratBodies, ratTails, ratPaws]) {
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(mesh);
+  }
+  const ratPose = new THREE.Object3D();
   const floorGeometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
   function floorSignal() {
     const material = new THREE.ShaderMaterial({
@@ -270,6 +314,8 @@ export function makeWorld(canvas, container, reducedMotion) {
   function clearEffects() {
     debris.length = 0;
     rubble.count = 0;
+    streetRats.length = 0;
+    ratBodies.count = ratTails.count = ratPaws.count = 0;
     for (const wave of waves) {
       wave.age = 1;
       wave.ring.visible = false;
@@ -323,6 +369,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     clearCity();
     clearActors();
     sky.visible = false;
+    showcase.visible = false;
     renderer.setClearColor(0x0c0c23);
     scene.fog.color.setHex(0x110d2c);
     scene.fog.near = 46.5;
@@ -368,10 +415,11 @@ export function makeWorld(canvas, container, reducedMotion) {
     ratGroup.clear();
     shield.visible = false;
     beacon.visible = false;
+    hatch = null;
+    hatchGroup.visible = false;
     for (const marker of vatBeacons) marker.visible = false;
     for (const signal of floorSignals) signal.visible = false;
     mascotRat = null;
-    lookout = null;
   }
 
   function load(district, menu = false, hunt = false) {
@@ -540,7 +588,6 @@ export function makeWorld(canvas, container, reducedMotion) {
         }
         if (plaza) {
           building(-2.98, 2.87, "house", district.colors[0]);
-          buildings[buildings.length - 1].front = hunt && !menu;
           building(2.05, -2, "house", district.colors[1]);
           tree(1.23, -3.46, 0.86);
           continue;
@@ -573,19 +620,6 @@ export function makeWorld(canvas, container, reducedMotion) {
       add("ball", 0xffeee4, x, y, z, 10, 1.65, 3.8, angle);
       add("ball", 0xfff6ef, x + 1.2, y + 0.65, z, 4.7, 2.6, 4.1, angle);
     }
-    if (hunt && !menu) {
-      const front = buildings.find(b => b.front);
-      const y = front.h + 0.59;
-      add("cylinder", 0x852aea, front.x, y, front.z, 2.36, 0.39, 2.36, 0, front);
-      add("cylinder", 0xe18bff, front.x, y + 0.22, front.z, 2.36, 0.1, 2.36, 0, front);
-      lookout = bowlerModel.clone();
-      lookout.position.set(front.x, y + 0.26, front.z);
-      lookout.scale.setScalar(0.78);
-      ratGroup.add(lookout);
-      front.h = y + 2.65;
-      beacon.position.set(front.x, 0.19, front.z);
-      beacon.visible = true;
-    }
     bake();
     if (!menu) {
       for (const [x, z] of [[2.89, 1.16], [-4.74, -5], [5.1, 10], [13.9, -13], [-15, 4.8], [-14, -17], [5, -23], [23, 0], [-4.7, 22]]) {
@@ -597,6 +631,82 @@ export function makeWorld(canvas, container, reducedMotion) {
       }
     }
     return buildings;
+  }
+
+  function revealHatch(site) {
+    hatch = { type: "hatch", x: site.x, z: site.z, w: 3.5, d: 3.5, h: 0.82, hp: 1, age: 0 };
+    hatchGroup.position.set(hatch.x, 0.12, hatch.z);
+    hatchGroup.visible = true;
+    hinge.rotation.x = 0;
+    beacon.position.set(hatch.x, 0.19, hatch.z);
+    beacon.visible = true;
+    burst(hatch.x, hatch.z, 4.5, 0x87ffdb);
+    return hatch;
+  }
+
+  function releaseStreetRats(b, heavy, yaw) {
+    const count = (b.type === "landmark" || heavy) && !reducedMotion ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      if (streetRats.length >= streetRatLimit) streetRats.shift();
+      const side = i % 2 ? -1 : 1;
+      const direction = yaw + side * (i < 2 ? 1.42 : 0.48) + randomBetween(-0.34, 0.34);
+      streetRats.push({
+        x: b.x + Math.sin(direction) * 0.92, z: b.z + Math.cos(direction) * 0.92,
+        direction, speed: randomBetween(4.2, 6.7), size: randomBetween(0.67, 0.9),
+        stride: randomBetween(0, tau), zig: side, age: -i * 0.043,
+        life: randomBetween(1.78, 2.75)
+      });
+    }
+  }
+
+  function streetBlocked(x, z) {
+    return buildings.some(b => b.hp > 0 && Math.abs(b.x - x) < b.w / 2 + 0.28 && Math.abs(b.z - z) < b.d / 2 + 0.28);
+  }
+
+  function drawStreetRats(dt) {
+    if (!streetRats.length) return;
+    let living = 0, visible = 0;
+    for (const rat of streetRats) {
+      rat.age += dt;
+      if (rat.age >= rat.life) continue;
+      streetRats[living++] = rat;
+      if (rat.age < 0) continue;
+      rat.direction += dt * Math.cos(rat.age * 7.5 + rat.stride) * 1.32;
+      const moveX = Math.sin(rat.direction) * rat.speed * dt;
+      const moveZ = Math.cos(rat.direction) * rat.speed * dt;
+      if (!streetBlocked(rat.x + moveX, rat.z) && Math.abs(rat.x + moveX) < 33) rat.x += moveX;
+      else rat.direction -= rat.zig * 0.91;
+      if (!streetBlocked(rat.x, rat.z + moveZ) && Math.abs(rat.z + moveZ) < 33) rat.z += moveZ;
+      else rat.direction += rat.zig * 0.63;
+      const stride = rat.age * 27 + rat.stride;
+      const bounce = reducedMotion ? 0 : Math.abs(Math.sin(stride)) * 0.17;
+      const size = rat.size * Math.min(1, (rat.life - rat.age) / 0.27);
+      ratPose.position.set(rat.x, 0.12 + bounce, rat.z);
+      ratPose.rotation.set(reducedMotion ? 0 : Math.cos(stride) * 0.12, rat.direction, 0);
+      ratPose.scale.setScalar(size);
+      ratPose.updateMatrix();
+      ratBodies.setMatrixAt(visible, ratPose.matrix);
+      dummy.position.set(0, 0, -0.76);
+      dummy.scale.setScalar(1);
+      dummy.rotation.set(0, reducedMotion ? 0 : Math.sin(stride * 0.55) * 0.42, 0);
+      dummy.updateMatrix();
+      ratTails.setMatrixAt(visible, dummy.matrix.premultiply(ratPose.matrix));
+      for (let paw = 0; paw < 4; paw++) {
+        const side = paw % 2 ? 1 : -1;
+        const front = paw > 1 ? 1 : -1;
+        const step = reducedMotion ? 0 : Math.sin(stride) * side * front;
+        dummy.position.set(side * 0.31, 0.095 + Math.max(0, step) * 0.15, front * 0.36 + 0.21 * step);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.25, 0.16, 0.42);
+        dummy.updateMatrix();
+        ratPaws.setMatrixAt(visible * 4 + paw, dummy.matrix.premultiply(ratPose.matrix));
+      }
+      visible++;
+    }
+    streetRats.length = living;
+    ratBodies.count = ratTails.count = visible;
+    ratPaws.count = visible * 4;
+    ratBodies.instanceMatrix.needsUpdate = ratTails.instanceMatrix.needsUpdate = ratPaws.instanceMatrix.needsUpdate = true;
   }
 
   function emit(x, z, color, h, count, force) {
@@ -669,10 +779,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   }
 
   function breakBuilding(b, heavy, yaw) {
-    if (b.front) {
-      lookout.visible = false;
-      beacon.visible = false;
-    }
+    if (!den) releaseStreetRats(b, heavy, yaw);
     dummy.position.set(b.x, -1, b.z);
     dummy.scale.setScalar(0.0001);
     dummy.updateMatrix();
@@ -878,7 +985,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   function render(player, elapsed, dt, mode, target, shake, fight) {
     const menu = mode === "menu";
     const t = reducedMotion ? 0 : elapsed;
-    pose(player, elapsed, menu, !reducedMotion, menu ? 6.03 : 0);
+    pose(player, elapsed, menu, !reducedMotion, menu ? 6.03 : 0, dt);
     shadow.position.set(player.x + 0.1, menu ? 6.19 : 0.179, player.z - 0.2);
     const narrow = camera.aspect < 0.96;
     if (menu) {
@@ -901,14 +1008,16 @@ export function makeWorld(canvas, container, reducedMotion) {
         mascotRat.rotation.set(0, 0.15 + Math.sin(t * 1.77) * 0.25, Math.sin(t * 2.2) * 0.054);
       }
     } else {
-      if (lookout) {
-        lookout.rotation.y = 0.85 + Math.sin(t * 3) * 0.27;
+      if (hatch) {
+        hatch.age += dt;
+        const open = reducedMotion ? 1 : 1 - (1 - Math.min(1, hatch.age / 0.65)) ** 3;
+        hinge.rotation.x = -2.13 * open;
         beacon.scale.setScalar(1 + Math.sin(t * 5) * 0.09);
       }
       if (den) {
         drawRats(t, dt);
         drawFloor(fight, t);
-      }
+      } else drawStreetRats(dt);
       if (camera.view?.enabled) camera.clearViewOffset();
       for (const duck of ducks) {
         const phase = duck.phase;
@@ -952,7 +1061,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     if (mark.visible) {
       mark.position.set(target.x, 0.177, target.z);
       mark.scale.set(target.w * 0.57 + 0.16, target.d * 0.59 + 0.15, 1);
-      mark.material.color.setHex(player.charged || target.type === "duck" || target.type === "waypoint" ? 0x82f8e9 : 0xffdb6c);
+      mark.material.color.setHex(player.charged || target.type === "duck" || target.type === "waypoint" || target.type === "hatch" ? 0x82f8e9 : 0xffdb6c);
     }
     updateEffects(dt);
     renderer.render(scene, camera);
@@ -981,7 +1090,8 @@ export function makeWorld(canvas, container, reducedMotion) {
     aimRay(clientX, clientY);
     let nearest;
     let depth = Infinity;
-    for (const b of [...buildings, ...ducks, ...rats]) {
+    const candidates = hatch ? [hatch, ...ducks] : [...buildings, ...ducks, ...rats];
+    for (const b of candidates) {
       if (b.hp <= 0 || b.active === false || b.fly > 0) continue;
       const extra = b.type === "duck" ? 0.27 : 0.085;
       bounds.min.set(b.x - b.w / 2 - extra, 0, b.z - b.d / 2 - extra);
@@ -996,5 +1106,5 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     return nearest;
   }
-  return { load, enterDen, rats, resize, fitMenu, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks };
+  return { load, enterDen, revealHatch, rats, resize, fitMenu, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks };
 }

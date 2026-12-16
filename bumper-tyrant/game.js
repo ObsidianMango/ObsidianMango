@@ -21,7 +21,7 @@ main();
 
 async function main() {
   try {
-    const engine = await import("./world.js?v=5");
+    const engine = await import("./world.js?v=6");
     run(engine);
   } catch (error) {
     console.error(error);
@@ -67,8 +67,9 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   const modes = [ui.hunt, ui.arcade, ui.free];
   let destination = null;
   let pressId = null;
+  let sweepId = null;
   let pendingSmash = 0;
-  const pad = { x: 0, y: 0, held: false, connected: false, prev: [], available: !!navigator.getGamepads };
+  const pad = { x: 0, y: 0, held: false, sweep: false, connected: false, prev: [], available: !!navigator.getGamepads };
   const map = ui.map.getContext("2d");
   let mapScale = 2.36;
   let mapTime = -1;
@@ -77,7 +78,6 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   const sfx = makeSound(save);
   let round;
   let buildings;
-  let shop;
   let targets = [];
   let pick = 0;
   let mode = "menu";
@@ -101,16 +101,25 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     Object.assign(player, {
       charged: false, lock: null,
       x: 0, z: 1.48, vx: 0, vz: 0, speed: 0, walk: 0, angle: menu ? 0.6 : startAngle,
-      visualAngle: menu ? 0.6 : startAngle, extension: 0, heavy: false, swing: smashLength
+      visualAngle: menu ? 0.6 : startAngle, extension: 0, heavy: false, swing: smashLength,
+      whipSide: 1, whipArc: 0, hitId: 0
     });
+  }
+
+  function releaseSweep() {
+    const id = sweepId;
+    sweepId = null;
+    if (id !== null && ui.mission.hasPointerCapture(id)) ui.mission.releasePointerCapture(id);
   }
 
   function resetInputs() {
     keys.clear();
     pad.x = pad.y = 0;
     pad.held = false;
+    pad.sweep = false;
     destination = null;
     pressId = null;
+    releaseSweep();
     pendingSmash = 0;
     ui.pointer.hidden = true;
     if (stick.pointer !== null && ui.joystick.hasPointerCapture(stick.pointer)) {
@@ -185,7 +194,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     ui.banner.textContent = hunt ? "Vs. the Rat Cabal" : "Baron Bonk in";
     ui.start.textContent = hunt ? "Hunt the cabal" : "Start smashing";
     ui.menu.querySelector(".touch-note").textContent = hunt
-      ? "Tap targets to smash. Tap the sewer floor to move." : "Tap a building or steer and hold Smash";
+      ? "Smash a district to uncover its sewer." : "Tap a building or steer and hold Smash";
     ui.menu.querySelector(".keys-note").textContent = hunt
       ? "WASD to move · Space to smash · E for purple action" : "WASD + Space or click a target";
     ui.menu.querySelector(".pad-note").textContent = hunt
@@ -213,11 +222,17 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     const district = districts[pick];
     round = {
       underground: false, transition: 0, won: false, vats: 0, guards: 0, fight: null,
+      hatch: null, burialSite: null, checkpoint: null,
       time: hunt ? dens[pick].time : district.deadline, elapsed: 0, smashed: 0, score: 0, energy: 0,
       combo: 0, longest: 0, comboLeft: 0, cooldown: 0, toastUntil: 0, finished: false, duckHits: 0
     };
     buildings = world.load(district, false, hunt);
-    shop = buildings.find(b => b.front);
+    round.surfaceTotal = buildings.length;
+    if (hunt) {
+      const lots = buildings.filter(b => b.type === "house" && Math.hypot(b.x, b.z) < 20);
+      const site = lots[Math.floor(Math.random() * lots.length)] ?? buildings[0];
+      round.burialSite = { x: site.x, z: site.z };
+    }
     mapScale = 2.36;
     targets = buildings.concat(ducks);
     shake = 0;
@@ -243,11 +258,15 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     setScreen("paused");
     ui["overlay-kicker"].textContent = round.underground ? dens[pick].name : districts[pick].name;
     ui["overlay-title"].textContent = "Paused";
-    ui["overlay-summary"].textContent = free ? "Free play · " + round.smashed + " smashed" : Math.ceil(round.time) + " seconds left";
+    ui["overlay-summary"].textContent = free ? "Free play · " + round.smashed + " smashed"
+      : hunt && !round.underground ? round.smashed + " / " + round.surfaceTotal + " buildings smashed"
+      : Math.ceil(round.time) + " seconds left";
     ui["finish-free"].hidden = !free;
     ui.tips.hidden = hunt;
     ui["hunt-tips"].hidden = !hunt;
-    ui["hunt-tactic"].textContent = hunt ? dens[pick].tactic : "";
+    ui["hunt-tactic"].textContent = round.underground ? dens[pick].tactic
+      : round.hatch ? "The hatch is open. Tap it or use Enter sewer to go down."
+      : "Clear every building to uncover the hatch. The timer starts when you enter the sewer.";
     ui.results.hidden = true;
     ui.retry.hidden = true;
     ui.share.hidden = true;
@@ -320,7 +339,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     ui.results.hidden = false;
     ui.retry.hidden = !hasNext;
     ui.share.hidden = false;
-    ui.next.textContent = hasNext ? "Next district" : "Play again";
+    ui.next.textContent = hasNext ? "Next district" : !clear && round.checkpoint ? "Retry sewer" : "Play again";
     ui.next.focus();
     sfx.play(clear ? "win" : "end");
   }
@@ -335,6 +354,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     const seconds = free ? "Free" : Math.ceil(round.time);
     const swinging = player.swing < 0.24;
     const fight = round.fight;
+    const surface = hunt && !round.underground;
     const values = [pick, round.vats, round.underground, round.transition > 0, fight?.phase, fight?.passed,
       rats[0]?.hp, round.guards, round.score, seconds, round.smashed, round.combo, round.energy, swinging].join("/");
     if (values === hudValues) return;
@@ -347,8 +367,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     const ready = round.energy >= 100;
     player.charged = ready;
     ui.score.textContent = number.format(round.score);
-    ui.time.textContent = hunt ? clock(seconds) : seconds;
-    ui.time.parentElement.classList.toggle("low", !free && seconds <= 10);
+    ui.time.textContent = surface ? "—" : hunt ? clock(seconds) : seconds;
+    ui.time.parentElement.classList.toggle("low", !free && !surface && seconds <= 10);
     ui["goal-label"].textContent = gold ? "Gold" : silver ? "To gold" : clear ? "To silver" : "To clear";
     ui.goal.textContent = gold ? String(round.smashed) : round.smashed + " / " + target;
     if (free) {
@@ -358,18 +378,19 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     ui.goal.parentElement.classList.toggle("complete", free ? round.smashed === buildings.length : clear);
     if (hunt) {
       const den = dens[pick];
-      ui["goal-label"].textContent = !round.underground ? "Shop" : fight ? "Boss HP" : "Vats";
-      ui.goal.textContent = !round.underground ? (round.transition ? "1 / 1" : "0 / 1")
+      ui["goal-label"].textContent = surface ? "Surface" : fight ? "Boss HP" : "Vats";
+      ui.goal.textContent = surface ? round.smashed + " / " + round.surfaceTotal
         : fight ? fight.boss.hp + " / " + den.hp : round.vats + " / " + den.vats;
-      ui.goal.parentElement.classList.toggle("complete", round.won);
-      const action = !round.underground ? "Target rat shop" : !fight ? "Target cheese vat"
+      ui.goal.parentElement.classList.toggle("complete", surface ? !!round.hatch : round.won);
+      const action = surface ? round.hatch ? "Enter sewer" : "Sweep buildings" : !fight ? "Target cheese vat"
         : fight.phase === "open" ? "Bonk " + den.boss.split(" ")[1] : fight.escape ? (pick === 0 ? "Dodge!" : "Run to dry floor") : "";
       ui.mission.hidden = !action || !!round.transition;
       if (action) ui.mission.textContent = action;
-      const hint = round.won ? den.boss + " defeated!" : fight ? fightHint(fight) : round.underground
-        ? "Smash the vats to start the fight." : "Smash the shop with the rooftop rat.";
+      const hint = round.won ? den.boss + " defeated!" : fight ? fightHint(fight) : !surface
+        ? "Smash the vats to start the fight." : round.hatch
+        ? "Hatch uncovered! Step onto it to descend." : "Clear every building. Hold Sweep to keep smashing.";
       if (ui.tactic.textContent !== hint) ui.tactic.textContent = hint;
-      ui.tactic.dataset.phase = fight?.phase ?? "search";
+      ui.tactic.dataset.phase = fight?.phase ?? (surface && round.hatch ? "open" : "search");
     }
     ui.combo.hidden = round.combo < 2 || round.comboLeft <= 0;
     ui.combo.textContent = round.combo + " chain · ×" + multiplier();
@@ -439,14 +460,22 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   function move(dt) {
     let sx = stick.x + pad.x + Number(pressed("ArrowRight", "KeyD")) - Number(pressed("ArrowLeft", "KeyA"));
     let sy = stick.y + pad.y + Number(pressed("ArrowDown", "KeyS")) - Number(pressed("ArrowUp", "KeyW"));
-    if (Math.hypot(sx, sy) > 0.12 || destination?.hp <= 0 || destination?.fly > 0) destination = null;
+    if (Math.hypot(sx, sy) > 0.12) {
+      destination = null;
+      releaseSweep();
+    } else if (destination?.hp <= 0 || destination?.fly > 0) destination = null;
+    const sweeping = sweepId !== null || keys.has("KeyE") || pad.sweep;
+    if (sweeping && hunt && !round.underground && !round.hatch && !destination && Math.hypot(sx, sy) <= 0.12) {
+      destination = objective();
+    }
     if (destination) {
       const next = onRoute();
       const dist = distanceTo(next);
       const angle = aimAt(next);
-      const ground = next.type === "waypoint";
-      if (dist < (ground ? 0.47 : 4.45)) {
-        if (ground) destination = null;
+      const ground = next.type === "waypoint" || next.type === "hatch";
+      if (dist < (next.type === "hatch" ? 1.1 : ground ? 0.47 : 4.45)) {
+        if (next.type === "hatch") descend();
+        else if (ground) destination = null;
         else if (round.cooldown <= 0) smash(next);
       } else {
         const pace = ground ? Math.min(1, dist * 0.55) : 1;
@@ -487,6 +516,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     const travel = Math.sqrt(distance);
     player.walk += travel * 2.52;
     player.speed = travel / dt;
+    if (!round.underground && round.hatch && distanceTo(round.hatch) < 0.98) descend();
   }
 
   function targetAt(angle, assist = false) {
@@ -518,6 +548,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     player.heavy = round.energy >= 100;
     if (player.heavy) round.energy = 0;
     player.lock = target;
+    player.whipSide *= -1;
     if (target) player.angle = aimAt(target);
     player.swing = 0;
     pendingSmash = 0;
@@ -528,6 +559,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
 
   function requestSmash() {
     destination = null;
+    releaseSweep();
     if (round.cooldown <= 0) smash();
     else pendingSmash = 0.2;
   }
@@ -577,8 +609,22 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     }
   }
 
+  function descend() {
+    if (!round.hatch || round.hatch.age < 0.55 || round.transition || round.underground) return;
+    round.transition = 0.81;
+    resetInputs();
+    ui.toast.hidden = true;
+    ui.drop.textContent = "Descending to " + dens[pick].name;
+    ui.drop.hidden = false;
+  }
+
   function enterDen() {
+    round.checkpoint ??= {
+      elapsed: round.elapsed, score: round.score, energy: round.energy, longest: round.longest
+    };
     round.underground = true;
+    round.time = dens[pick].time;
+    round.combo = round.comboLeft = 0;
     buildings = world.enterDen(pick);
     targets = buildings.concat(rats);
     resetInputs();
@@ -595,17 +641,32 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     sfx.play("lair");
   }
 
+  function retryDen() {
+    Object.assign(round, round.checkpoint, {
+      vats: 0, guards: 0, finished: false, fight: null, toastUntil: 0, grace: 0
+    });
+    ui.toast.hidden = true;
+    setScreen("playing");
+    enterDen();
+  }
+
   function objective() {
-    if (!round.underground) return shop;
+    if (!round.underground && !hunt) return null;
+    if (!round.underground && round.hatch) return round.hatch;
     if (round.fight) {
       if (round.fight.phase === "open") return round.fight.boss;
       return round.fight.escape;
     }
-    let vat;
+    let nearest, best = Infinity;
     for (const b of buildings) {
-      if (b.hp > 0 && (!vat || distanceTo(b) < distanceTo(vat))) vat = b;
+      if (b.hp <= 0) continue;
+      const distance = distanceTo(b);
+      if (distance < best) {
+        nearest = b;
+        best = distance;
+      }
     }
-    return vat;
+    return nearest;
   }
 
   function chase() {
@@ -620,6 +681,17 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     ui.mission.blur();
     chase();
   });
+  ui.mission.addEventListener("pointerdown", event => {
+    if (!hunt || mode !== "playing" || round.underground || round.hatch || event.button !== 0 || sweepId !== null) return;
+    sweepId = event.pointerId;
+    ui.mission.setPointerCapture(sweepId);
+    chase();
+  });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    ui.mission.addEventListener(name, event => {
+      if (event.pointerId === sweepId) releaseSweep();
+    });
+  }
 
   function loseTime(seconds, message, x = player.x, z = player.z) {
     round.time = Math.max(0, round.time - seconds);
@@ -698,6 +770,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   }
 
   function impact() {
+    player.hitId++;
     const heavy = player.heavy;
     const target = player.lock ?? targetAt(player.angle);
     const x = player.x + Math.sin(player.angle) * 3.06;
@@ -732,7 +805,18 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       const pending = buildings.filter(b => b.hp > 0 && Math.hypot(b.x - x, b.z - z) <= 5.5);
       demolish(pending, true);
     } else if (target && target.type !== "duck") {
-      demolish([target], false);
+      const pending = [target];
+      if (hunt) {
+        const fx = Math.sin(player.angle), fz = Math.cos(player.angle);
+        for (const b of buildings) {
+          if (b === target || b.hp <= 0) continue;
+          const dx = b.x - player.x, dz = b.z - player.z;
+          const ahead = dx * fx + dz * fz;
+          const side = (dx * fz - dz * fx) * player.whipSide;
+          if (ahead > 0.9 && ahead < 5.05 && side > -0.55 && side < 3.15) pending.push(b);
+        }
+      }
+      demolish(pending, false);
     }
   }
 
@@ -742,11 +826,12 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     let poppedClock = false;
     let hits = 0;
     let shattered = 0;
+    const directHits = pending.length;
     for (let i = 0; i < pending.length; i++) {
       const b = pending[i];
       if (b.hp <= 0) continue;
       hits++;
-      b.hp -= i === 0 && !heavy ? 1 : 2;
+      b.hp -= i < directHits && !heavy ? 1 : 2;
       if (b.hp > 0) {
         world.crack(b);
         showPop("CRACK!", b.x, b.h + 0.65, b.z);
@@ -764,9 +849,9 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       showPop("+" + number.format(points), b.x, b.h + 0.55, b.z, clocks);
       if (clocks) {
         poppedClock = true;
-        if (!free) round.time += 3;
+        if (!free && !hunt) round.time += 3;
         world.burst(b.x, b.z, 5, 0xa2fff0);
-        showPop(free ? "BOOM!" : "+3 SEC", b.x, b.h + 1.4, b.z, true);
+        showPop(free || hunt ? "BOOM!" : "+3 SEC", b.x, b.h + 1.4, b.z, true);
         for (const other of buildings) {
           if (other.hp > 0 && Math.hypot(other.x - b.x, other.z - b.z) < 4.95) pending.push(other);
         }
@@ -775,13 +860,14 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     if (hits) {
       shake = Math.max(shake, heavy || poppedClock ? 0.45 : shattered ? 0.25 : 0.12);
       sfx.play(poppedClock ? "clock" : shattered ? "break" : "crack");
+      if (shattered && hunt) sfx.play("scatter");
     }
-    if (hunt && shop.hp <= 0) {
-      round.transition = 0.81;
-      resetInputs();
-      ui.toast.hidden = true;
-      ui.drop.textContent = "Descending to " + dens[pick].name;
-      ui.drop.hidden = false;
+    if (hunt && !round.hatch && round.smashed === round.surfaceTotal) {
+      round.hatch = world.revealHatch(round.burialSite);
+      destination = null;
+      releaseSweep();
+      showPop("HATCH FOUND!", round.hatch.x, 2.75, round.hatch.z, true);
+      sfx.play("hatch");
     } else if (!chargedBefore && round.energy >= 100) {
       announce("Mega smash ready!");
     } else if (!hunt && !free && startedBelowQuota && round.smashed >= districts[pick].quota) {
@@ -851,8 +937,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     for (const b of buildings) {
       if (b.hp <= 0) continue;
       map.fillStyle = b.type === "clock" ? "#68ffe7" : b.type === "landmark" ? "#ff80ad" : "#f9f2d2";
-      if (b.front || b.type === "vat") map.fillStyle = "#f084ff";
-      const size = b.front ? 6 : b.type === "clock" ? 3.6 : 2.6;
+      if (b.type === "vat") map.fillStyle = "#f084ff";
+      const size = b.type === "clock" ? 3.6 : 2.6;
       map.fillRect(b.x - size / 2, b.z - size / 2, size, size);
     }
     for (const rat of rats) {
@@ -864,10 +950,16 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       map.fill();
     }
     const marker = destination || (hunt && !round.transition && objective());
+    if (round.hatch && !round.underground) {
+      map.beginPath();
+      map.arc(round.hatch.x, round.hatch.z, 3.1, 0, Math.PI * 2);
+      map.fillStyle = "#67ffe1";
+      map.fill();
+    }
     if (marker) {
       map.beginPath();
       map.arc(marker.x, marker.z, round.underground ? 2.2 : 4.4, 0, Math.PI * 2);
-      map.strokeStyle = marker.type === "waypoint" ? "#83ffee" : "#ff604d";
+      map.strokeStyle = marker.type === "waypoint" || marker.type === "hatch" ? "#83ffee" : "#ff604d";
       map.lineWidth = 2;
       map.stroke();
     }
@@ -890,6 +982,11 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
 
   ui.map.addEventListener("pointerdown", event => {
     if (mode !== "playing" || event.button !== 0 || round.transition) return;
+    releaseSweep();
+    if (round.hatch && !round.underground) {
+      chase();
+      return;
+    }
     const rect = ui.map.getBoundingClientRect();
     const dx = ((event.clientX - rect.left) / rect.width - 0.5) * 240 / mapScale;
     const dy = ((event.clientY - rect.top) / rect.height - 0.5) * 240 / mapScale;
@@ -926,6 +1023,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       pad.connected = !!device;
       pad.prev = [];
       pad.held = false;
+      pad.sweep = false;
       pad.x = pad.y = 0;
       ui["smash-hint"].textContent = smashHint();
       ui.app.classList.toggle("has-pad", pad.connected);
@@ -938,6 +1036,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       pad.x = deadzone(device.axes[0] || 0) + Number(down[15]) - Number(down[14]);
       pad.y = deadzone(device.axes[1] || 0) + Number(down[13]) - Number(down[12]);
       pad.held = down[0] || down[7];
+      pad.sweep = !!down[2];
       if (hunt && tapped(2)) chase();
       if (tapped(9)) pause();
       else if (tapped(0) || tapped(7)) requestSmash();
@@ -974,8 +1073,9 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       }
     } else if (mode === "playing") {
       const clockStep = hunt ? dt : elapsed;
+      const timed = !free && (!hunt || round.underground);
       round.elapsed += clockStep;
-      if (!free) round.time = Math.max(0, round.time - clockStep);
+      if (timed) round.time = Math.max(0, round.time - clockStep);
       round.cooldown = Math.max(0, round.cooldown - dt);
       round.comboLeft = Math.max(0, round.comboLeft - clockStep);
       if (round.comboLeft === 0) round.combo = 0;
@@ -1001,13 +1101,18 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       const landing = 0.18;
       if (player.swing <= windup) {
         player.extension = -0.13 * Math.sin(player.swing / windup * Math.PI / 2);
+        player.whipArc = -player.whipSide * Math.sin(player.swing / windup * Math.PI / 2) * 1.57;
       } else if (player.swing <= landing) {
-        player.extension = -0.13 + 1.13 * ((player.swing - windup) / (landing - windup));
+        const snap = (player.swing - windup) / (landing - windup);
+        player.extension = -0.13 + 1.13 * snap;
+        player.whipArc = -player.whipSide * 1.57 * (1 - snap);
       } else {
-        player.extension = ((smashLength - player.swing) / (smashLength - landing)) ** 2;
+        const recovery = (player.swing - landing) / (smashLength - landing);
+        player.extension = (1 - recovery) ** 2;
+        player.whipArc = player.whipSide * Math.sin(recovery * Math.PI) * (player.heavy ? 3.08 : 2.31);
       }
       if (before < landing && player.swing >= landing) impact();
-      if (!free && !round.won && round.time === 0) finish();
+      if (timed && !round.won && round.time === 0) finish();
       updateHud();
     }
     settle = Math.max(0, settle - dt);
@@ -1027,8 +1132,9 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
           const p = world.screenPoint(target.x, target.h + 0.85, target.z);
           const y = p.y - (reducedMotion ? 0 : 4 * Math.sin(sceneTime * 6));
           ui.pointer.hidden = !p.visible || y < 24;
-          ui.pointer.classList.toggle("duck", target.type === "duck" || target.type === "waypoint");
-          ui.pointer.classList.toggle("locked", !!destination && target.type !== "waypoint");
+          const walkMarker = target.type === "waypoint" || target.type === "hatch";
+          ui.pointer.classList.toggle("duck", target.type === "duck" || walkMarker);
+          ui.pointer.classList.toggle("locked", !!destination && !walkMarker);
           ui.pointer.style.transform = "translate(" + p.x + "px, " + y + "px) translate(-50%, -100%)";
         }
         if (!ui.combo.hidden) ui.combo.style.setProperty("--leftover", (round.comboLeft / 3.6 * 100) + "%");
@@ -1096,7 +1202,11 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       return;
     }
     if (mode !== "playing") return;
-    if (hunt && event.code === "KeyE" && !event.repeat) chase();
+    if (hunt && event.code === "KeyE" && !event.repeat) {
+      event.preventDefault();
+      keys.add("KeyE");
+      chase();
+    }
     if (movementKeys.has(event.code)) {
       event.preventDefault();
       keys.add(event.code);
@@ -1128,17 +1238,19 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     });
   }
   function groundWaypoint(x, z) {
-    return waypoint(clamp(x, -denLimit, denLimit), clamp(z, -denLimit, denLimit));
+    const limit = round.underground ? denLimit : cityLimit;
+    return waypoint(clamp(x, -limit, limit), clamp(z, -limit, limit));
   }
 
   ui.stage.addEventListener("pointerdown", event => {
     if (mode !== "playing" || event.button !== 0 || round.transition) return;
     let target = world.pickTarget(event.clientX, event.clientY);
-    if (!target && round.underground) {
+    if (!target && hunt) {
       const tile = world.pickGround(event.clientX, event.clientY);
       if (tile) target = groundWaypoint(tile.x, tile.z);
     }
     if (!target) return;
+    releaseSweep();
     destination = target;
     pendingSmash = 0;
     sfx.wake();
@@ -1155,6 +1267,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   ui.next.addEventListener("click", () => {
     if (mode === "paused") resume();
     else if (round.hasNext) start(pick + 1);
+    else if (!round.won && round.checkpoint) retryDen();
     else start();
   });
   ui.retry.addEventListener("click", () => start());
@@ -1200,6 +1313,9 @@ function makeSound(save) {
   let crunch;
   const Audio = window.AudioContext || window.webkitAudioContext;
   const cues = {
+    scatter: [["sine", 1180, 1870, 0.087, 0.039, 0.07], ["triangle", 1460, 980, 0.126, 0.035, 0.137]],
+    hatch: [["triangle", 162, 54, 0.31, 0.18], ["sine", 420, 550, 0.16, 0.075, 0.12],
+      ["sine", 630, 910, 0.25, 0.1, 0.24]],
     warning: [["square", 380, 260, 0.19, 0.06], ["square", 505, 385, 0.21, 0.045, 0.19]],
     rush: [["sawtooth", 89, 44, 0.53, 0.052], ["triangle", 194, 60, 0.34, 0.13, 0.12]],
     mirror: [["sine", 830, 498, 0.23, 0.075], ["sine", 1115, 815, 0.19, 0.074, 0.081]],

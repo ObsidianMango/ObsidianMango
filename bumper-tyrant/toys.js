@@ -63,6 +63,64 @@ export function toyWorkshop(T, shapes) {
     paint(disc, trim, x, y, z, size * 0.79, 0.1, size * 0.79, halfPi);
     paint(disc, maroon, x, y, z + 0.058, size * 0.42, 0.04, size * 0.42, halfPi);
   }
+
+  function flexibleSpring(parent) {
+    const turns = 5.5;
+    const segments = 104, sides = 6;
+    const coil = new T.Curve();
+    coil.getPoint = (u, point = new T.Vector3()) => {
+      const angle = u * turns * Math.PI * 2;
+      return point.set(Math.cos(angle) * 0.29, Math.sin(angle) * 0.29, u);
+    };
+    const geometry = new T.TubeGeometry(coil, segments, 0.053, sides, false);
+    const { position, normal } = geometry.attributes;
+    const originalPosition = position.array.slice();
+    const originalNormal = normal.array.slice();
+    position.setUsage(T.DynamicDrawUsage);
+    normal.setUsage(T.DynamicDrawUsage);
+    const anchor = new T.Vector3(0, 1.45, 1.14);
+    const mesh = new T.Mesh(geometry, new T.MeshPhongMaterial({ color: 0xffbf36, shininess: 72 }));
+    mesh.position.copy(anchor);
+    mesh.frustumCulled = false;
+    parent.add(mesh);
+    const a = new T.Vector3();
+    const b = new T.Vector3();
+    const center = new T.Vector3();
+    const forward = new T.Vector3();
+    const right = new T.Vector3();
+    const up = new T.Vector3();
+    const tip = new T.Vector3();
+
+    function bend(x, y, z, bow) {
+      a.set(x * 0.12, 0.09, z * 0.32);
+      b.set(x * 0.55 + bow, y * 0.72 - 0.25, z * 0.73);
+      tip.set(x, y, z);
+      for (let row = 0; row <= segments; row++) {
+        const u = row / segments;
+        const v = 1 - u;
+        center.copy(a).multiplyScalar(3 * v * v * u)
+          .addScaledVector(b, 3 * v * u * u).addScaledVector(tip, u * u * u);
+        forward.copy(a).multiplyScalar(v * v - 2 * v * u)
+          .addScaledVector(b, 2 * v * u - u * u).addScaledVector(tip, u * u).normalize();
+        right.set(forward.z, 0, -forward.x).normalize();
+        up.crossVectors(forward, right);
+        for (let j = 0; j <= sides; j++) {
+          const index = row * (sides + 1) + j, start = index * 3;
+          const px = originalPosition[start], py = originalPosition[start + 1], pz = originalPosition[start + 2] - u;
+          position.setXYZ(index, center.x + px * right.x + py * up.x + pz * forward.x,
+            center.y + py * up.y + pz * forward.y, center.z + px * right.z + py * up.z + pz * forward.z);
+          const nx = originalNormal[start], ny = originalNormal[start + 1], nz = originalNormal[start + 2];
+          normal.setXYZ(index, nx * right.x + ny * up.x + nz * forward.x,
+            ny * up.y + nz * forward.y, nx * right.z + ny * up.z + nz * forward.z);
+        }
+      }
+      position.needsUpdate = true;
+      normal.needsUpdate = true;
+      tip.add(anchor);
+    }
+    return { bend, tip, forward };
+  }
+
   function buildBaron(scene) {
     const mech = new T.Group();
     scene.add(mech);
@@ -161,22 +219,21 @@ export function toyWorkshop(T, shapes) {
     for (const s of sides) paint(ring, trim, s * 0.39, 0, -0.33, 0.9, 0.9, 1.4);
     paint(round, trim, 0, 0, -0.35, 0.44, 0.29, 0.16);
     const key = joint(body, 0, 2.19, -1.19);
-    const turns = Array.from({ length: 86 }, (_, i) => {
-      const a = (i / 85) * 9 * Math.PI;
-      return new T.Vector3(Math.cos(a) * 0.307, Math.sin(a) * 0.307, i / 85);
-    });
-    const spring = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(turns), 85, 0.057, 7, false),
-      new T.MeshPhongMaterial({ color: trim, shininess: 68 }));
-    spring.position.set(0, 1.45, 1.14);
-    body.add(spring);
+    const spring = flexibleSpring(body);
     paint(disc, maroon, 0, 0, 0, 1.03, 0.5, 1.03, halfPi);
     paint(disc, white, 0, 0, -0.1, 1.052, 0.16, 1.052, halfPi);
     paint(ball, red, 0, 0.084, 0.55, 1.43, 1.33, 1.35);
     paint(ball, red, 0.516, -0.19, 0.44, 0.64, 0.7, 0.9, 0.28, -0.4);
     paint(ball, 0xff8b78, -0.29, 0.53, 0.85, 0.3, 0.17, 0.27);
     const glove = joint(body, 0, 1.45, 1.62);
+    const gloveAxis = new T.Vector3(0, 0, 1);
+    const wobble = new T.Vector3();
+    const velocity = new T.Vector3();
+    const rest = new T.Vector3();
+    const force = new T.Vector3();
+    let lastHit = 0, wasMenu = true;
 
-    function pose(player, elapsed, menu, motion, deckHeight) {
+    function pose(player, elapsed, menu, motion, deckHeight, dt) {
       const speed = motion ? Math.min(player.speed / 8, 1) : 0;
       const t = motion ? elapsed : 0;
       const ext = player.extension;
@@ -197,18 +254,47 @@ export function toyWorkshop(T, shapes) {
         whiskers[i].rotation.z = s * (Math.sin(t * 4.5) * 0.08 + ext * 0.29);
         brows[i].position.y = 0.325 - ext * 0.064 + (i === 1 ? Math.max(0, Math.cos(t * 2.1)) * 0.09 : 0);
       }
-      spring.scale.z = (menu ? 0.82 + Math.sin(t * 3.3) * 0.085 : 0.46) + 2.83 * ext;
-      glove.position.z = 1.14 + spring.scale.z;
-      glove.scale.setScalar(1 + Math.max(0, ext) * (player.heavy ? 0.92 : 0.2));
-      glove.rotation.z = -0.45 + ext * 0.61;
+      if (menu !== wasMenu || player.hitId < lastHit || !motion) {
+        wobble.set(0, 0, 0);
+        velocity.set(0, 0, 0);
+      }
+      if (motion && player.hitId > lastHit) {
+        velocity.x += player.whipSide * (player.heavy ? 15.1 : 11.7);
+        velocity.y -= player.heavy ? 8.0 : 6.1;
+        velocity.z += 3.6;
+      }
+      wasMenu = menu;
+      lastHit = player.hitId;
+      if (motion && dt > 0) {
+        const turn = Math.sin(player.angle - player.visualAngle);
+        rest.set(menu ? Math.sin(t * 2.4) * 0.69 : -1.53 * turn + 0.72 * speed * stomp,
+          menu ? Math.cos(t * 3.6) * 0.15 : 0.24 * speed * Math.sin(player.walk * 2.12),
+          0.12 * speed * stomp);
+        const steps = Math.ceil(dt / 0.009);
+        for (let i = 0; i < steps; i++) {
+          force.subVectors(rest, wobble).multiplyScalar(116).addScaledVector(velocity, -4.35);
+          velocity.addScaledVector(force, dt / steps);
+          wobble.addScaledVector(velocity, dt / steps);
+        }
+      }
+      const arc = motion ? player.whipArc : 0;
+      const braced = 1 - Math.max(0, ext) ** 2;
+      const length = (menu ? 1.02 : 1.23) + ext * (player.heavy ? 2.66 : 2.03) + wobble.z * braced;
+      const sway = Math.min(3.55, Math.max(-3.55, arc + wobble.x * braced));
+      spring.bend(sway, Math.max(-0.67, -0.33 + 0.42 * ext + wobble.y * braced),
+        Math.max(0.58, length), arc * 0.29 - wobble.x * 0.36);
+      glove.position.copy(spring.tip);
+      glove.quaternion.setFromUnitVectors(gloveAxis, spring.forward);
+      glove.rotateZ(-0.35 + arc * 0.24 + wobble.x * 0.31);
+      glove.scale.setScalar(1 + Math.max(0, ext) * (player.heavy ? 0.71 : 0.16));
     }
     let castsShadow = true;
-    return (player, elapsed, menu, motion, deckHeight) => {
+    return (player, elapsed, menu, motion, deckHeight, dt) => {
       if (menu !== castsShadow) {
         castsShadow = menu;
         mech.traverse(part => { part.castShadow = menu; });
       }
-      pose(player, elapsed, menu, motion, deckHeight);
+      pose(player, elapsed, menu, motion, deckHeight, dt);
     };
   }
 
@@ -320,5 +406,24 @@ export function toyWorkshop(T, shapes) {
     return joint(parent);
   }
 
-  return { buildBaron, buildDuck, buildRat };
+  function buildStreetRat(parent) {
+    const pebble = shapes.ball;
+    paint(pebble, 0x95808d, 0, 0.39, -0.13, 1.03, 0.7, 1.45);
+    paint(pebble, 0xb49ba0, 0, 0.44, 0.6, 0.84, 0.67, 0.92);
+    paint(pebble, 0xd7bec0, 0, 0.35, 0.94, 0.52, 0.38, 0.56);
+    paint(pebble, 0xf14f75, 0, 0.41, 1.2, 0.24, 0.21, 0.18);
+    for (const side of [-1, 1]) {
+      paint(pebble, 0x91758c, side * 0.34, 0.72, 0.5, 0.43, 0.47, 0.27);
+      paint(pebble, 0xf39fb0, side * 0.34, 0.74, 0.595, 0.3, 0.33, 0.16);
+      paint(pebble, ink, side * 0.321, 0.49, 0.845, 0.135, 0.168, 0.131);
+      paint(pebble, white, side * 0.326, 0.54, 0.887, 0.063, 0.069, 0.052);
+    }
+    const body = joint(parent);
+    pipe([[0, 0.33, 0], [0.17, 0.19, -0.39], [0.48, 0.16, -0.72],
+      [0.51, 0.23, -1.03], [0.35, 0.31, -1.2]], 0.061, 0xec96a5);
+    const tail = joint(parent);
+    return { body, tail };
+  }
+
+  return { buildBaron, buildDuck, buildRat, buildStreetRat };
 }
