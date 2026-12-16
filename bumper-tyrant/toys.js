@@ -1,0 +1,230 @@
+// Bake the painted pieces on each moving joint into one mesh per joint.
+export function toyWorkshop(T, shapes) {
+  const halfPi = Math.PI / 2;
+  const ink = 0x10182b, midnight = 0x233350, steel = 0x506879, enamel = 0x226679;
+  const red = 0xed3444, maroon = 0x902032, trim = 0xffbd3a, brass = 0xb95823;
+  const white = 0xfff5d7, black = 0x0b1120, skin = 0xffcc8f;
+  const finish = new T.MeshPhongMaterial({ vertexColors: true, shininess: 35, specular: 0x454045 });
+  const disc = new T.CylinderGeometry(0.5, 0.5, 1, 32);
+  const ball = new T.SphereGeometry(0.5, 24, 14);
+  const ring = new T.TorusGeometry(0.43, 0.07, 8, 32);
+  const bell = new T.CylinderGeometry(0.5, 0.4, 1, 36);
+  const parts = [];
+  const transform = new T.Object3D();
+  const tint = new T.Color();
+  function paint(geometry, color, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0) {
+    transform.position.set(x, y, z);
+    transform.scale.set(w, h, d);
+    transform.rotation.set(rx, ry, rz);
+    transform.updateMatrix();
+    const block = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    block.applyMatrix4(transform.matrix);
+    parts.push({ block, color });
+  }
+  function pipe(path, radius, color) {
+    const curve = new T.CatmullRomCurve3(path.map(p => new T.Vector3(...p)));
+    const tube = new T.TubeGeometry(curve, 20, radius, 7, false);
+    paint(tube, color, 0, 0, 0, 1, 1, 1);
+    tube.dispose();
+  }
+  function joint(parent, x = 0, y = 0, z = 0) {
+    const count = parts.reduce((sum, p) => sum + p.block.attributes.position.count, 0);
+    const vertices = new Float32Array(count * 3);
+    const normals = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    let start = 0;
+    for (const { block, color } of parts) {
+      const { position, normal } = block.attributes;
+      vertices.set(position.array, start);
+      normals.set(normal.array, start);
+      tint.setHex(color);
+      for (let i = 0; i < position.count; i++) {
+        tint.toArray(colors, start);
+        start += 3;
+      }
+      block.dispose();
+    }
+    parts.length = 0;
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute("position", new T.BufferAttribute(vertices, 3));
+    geometry.setAttribute("normal", new T.BufferAttribute(normals, 3));
+    geometry.setAttribute("color", new T.BufferAttribute(colors, 3));
+    const piece = new T.Mesh(geometry, finish);
+    piece.position.set(x, y, z);
+    piece.receiveShadow = true;
+    piece.castShadow = true;
+    parent.add(piece);
+    return piece;
+  }
+  function cog(x, y, z, size) {
+    for (let i = 0; i < 4; i++) {
+      paint(shapes.box, trim, x, y, z, size, size * 0.19, 0.065, 0, 0, i * Math.PI / 4);
+    }
+    paint(disc, trim, x, y, z, size * 0.79, 0.1, size * 0.79, halfPi);
+    paint(disc, maroon, x, y, z + 0.058, size * 0.42, 0.04, size * 0.42, halfPi);
+  }
+  function buildBaron(scene) {
+    const mech = new T.Group();
+    scene.add(mech);
+    const sides = [-1, 1];
+    const { round, box, cylinder } = shapes;
+    paint(round, ink, 0, 1.36, 0, 1.85, 0.62, 1.4);
+    paint(round, enamel, 0, 2.22, 0, 2.22, 1.47, 1.56);
+    paint(round, midnight, 0, 2.9, 0, 1.77, 0.27, 1.5);
+    paint(round, ink, 0, 1.66, 0, 2.29, 0.37, 1.63);
+    paint(round, brass, 0, 1.5, 0, 2.12, 0.11, 1.6);
+    paint(round, red, 0, 2.39, 0.79, 0.27, 0.79, 0.14);
+    paint(round, maroon, 0, 2, -0.78, 2.16, 1.98, 0.22, 0.16);
+    paint(round, red, 0, 2.87, -0.67, 2.34, 0.31, 0.5);
+    for (const s of sides) {
+      paint(round, midnight, s * 0.38, 2.44, 0.78, 0.46, 1.07, 0.16, 0, 0, -s * 0.48);
+      paint(round, trim, s * 0.22, 2.45, 0.87, 0.045, 0.89, 0.045, 0, 0, -s * 0.48);
+      for (let k = 0; k < 3; k++) {
+        paint(shapes.ball, trim, s * 0.78, 1.98 + k * 0.31, 0.79, 0.14, 0.14, 0.12);
+      }
+      paint(round, red, s * 0.64, 2.05, -0.9, 0.55, 1.72, 0.12, 0.16);
+    }
+    pipe([[0.98, 2.69, 0.68], [0.88, 2.26, 0.95], [0.57, 2.22, 0.94], [0.42, 2.55, 0.93]], 0.041, trim);
+    for (let k = 0; k < 3; k++) {
+      paint(box, [red, white, trim][k], -0.83 + k * 0.13, 2.58, 0.88, 0.12, 0.23, 0.08);
+    }
+    paint(disc, trim, -0.7, 2.4, 0.9, 0.28, 0.09, 0.28, halfPi);
+    paint(disc, brass, 0, 1.45, 0.91, 1.07, 0.29, 1.07, halfPi);
+    paint(disc, trim, 0, 1.45, 1.055, 0.98, 0.12, 0.98, halfPi);
+    paint(disc, black, 0, 1.45, 1.13, 0.82, 0.13, 0.82, halfPi);
+    const body = joint(mech);
+    const arms = [], legs = [];
+    for (const s of sides) {
+      paint(cylinder, midnight, 0, -0.23, 0, 0.74, 0.89, 0.74);
+      paint(cylinder, brass, 0, -0.31, 0, 0.83, 0.16, 0.83);
+      paint(round, ink, 0, -0.68, 0.16, 0.99, 0.58, 1.44);
+      paint(round, steel, 0, -0.73, 0.58, 0.96, 0.29, 0.68);
+      paint(round, black, 0, -0.98, 0.15, 1.06, 0.17, 1.51);
+      paint(ring, trim, 0, -0.34, 0.407, 0.38, 0.38, 0.45);
+      legs.push(joint(mech, s * 0.61, 1.08, 0));
+
+      paint(ball, midnight, 0, -0.04, 0, 0.96, 1.04, 1.03);
+      paint(round, brass, 0, 0.16, 0, 0.96, 0.27, 1.11);
+      paint(round, trim, 0, 0.28, 0, 0.98, 0.2, 1.13);
+      paint(round, red, 0, 0.34, 0, 0.72, 0.11, 0.88);
+      for (let k = -2; k <= 2; k++) {
+        paint(cylinder, trim, k * 0.17, 0.06, 0.51, 0.105, 0.31, 0.105);
+      }
+      paint(cylinder, enamel, 0, -0.66, 0.04, 0.72, 0.96, 0.72, -0.18);
+      paint(cylinder, trim, 0, -0.87, 0.11, 0.8, 0.13, 0.8, -0.18);
+      paint(round, black, 0, -1.22, 0.22, 0.8, 0.59, 0.86);
+      for (let k = -1; k <= 1; k++) paint(round, midnight, k * 0.224, -1.23, 0.56, 0.196, 0.45, 0.3);
+      paint(ball, ink, -s * 0.39, -1.14, 0.38, 0.32, 0.42, 0.44);
+      arms.push(joint(body, s * 1.38, 2.66, 0));
+    }
+
+    // Porcelain faceplate and wind-up ears.
+    paint(round, midnight, 0, 0, 0, 1.99, 1.57, 1.65);
+    paint(round, skin, 0, -0.03, 0.54, 1.87, 1.41, 0.77);
+    paint(round, ink, 0, -0.51, 0.93, 0.67, 0.22, 0.1);
+    for (let i = -2; i <= 2; i++) paint(box, white, i * 0.109, -0.51, 0.986, 0.088, 0.114, 0.038);
+    for (const s of sides) {
+      paint(disc, brass, s * 1.02, -0.03, 0.06, 0.76, 0.24, 0.76, 0, 0, halfPi);
+      paint(disc, trim, s * 1.15, -0.03, 0.06, 0.51, 0.06, 0.51, 0, 0, halfPi);
+      paint(disc, ink, s * 1.2, -0.03, 0.06, 0.28, 0.05, 0.28, 0, 0, halfPi);
+      paint(ball, 0xf68e6c, s * 0.67, -0.21, 0.93, 0.44, 0.26, 0.12);
+      paint(ball, white, s * 0.42, 0.095, 0.92, 0.51, 0.5, 0.19);
+      paint(ball, black, s * 0.36, 0.08, 1.02, 0.17, 0.256, 0.09);
+      paint(shapes.ball, white, s * 0.36 - 0.034, 0.13, 1.074, 0.056, 0.068, 0.034);
+    }
+    paint(ball, 0xf18b58, 0, -0.11, 1.09, 0.4, 0.46, 0.52);
+    paint(ring, trim, 0.421, 0.065, 1.09, 0.75, 0.75, 0.59);
+    pipe([[0.73, -0.05, 1.11], [0.9, -0.45, 0.98], [1.06, -0.6, 0.46], [1.1, -0.33, 0.16]], 0.024, brass);
+
+    // The crooked cap carries the wind-up workshop's cog.
+    paint(disc, ink, 0, 0.71, 0, 2.26, 0.48, 2.08);
+    paint(ball, black, 0, 0.574, 0.78, 2.3, 0.19, 1.41, 0.045);
+    paint(disc, trim, 0, 0.78, 0, 2.31, 0.087, 2.13);
+    paint(bell, enamel, 0, 1.02, -0.05, 2.8, 0.57, 2.43, -0.11, 0, -0.048);
+    paint(disc, red, 0, 1.29, -0.075, 2.84, 0.092, 2.47, -0.11, 0, -0.048);
+    paint(ball, midnight, 0, 1.31, -0.08, 2.74, 0.42, 2.38, -0.11, 0, -0.048);
+    paint(disc, maroon, 0, 1.15, 1.13, 0.68, 0.14, 0.68, halfPi);
+    cog(0, 1.15, 1.22, 0.54);
+    const head = joint(body, 0, 3.86, 0.035);
+
+    const whiskers = [], brows = [];
+    for (const s of sides) {
+      paint(round, ink, 0, 0, 0, 0.695, 0.178, 0.156, 0, 0, s * 0.32);
+      brows.push(joint(head, s * 0.41, 0.325, 1.12));
+      paint(ball, ink, s * 0.32, 0, 0, 0.81, 0.339, 0.24, 0, 0, -s * 0.13);
+      pipe([[s * 0.21, 0, 0], [s * 0.56, -0.087, 0], [s * 0.88, -0.04, 0.04],
+        [s * 0.968, 0.155, 0.1], [s * 0.863, 0.23, 0.11], [s * 0.79, 0.15, 0.1]], 0.079, ink);
+      whiskers.push(joint(head, s * 0.042, -0.265, 1.121));
+    }
+
+    paint(disc, brass, 0, 0, 0, 0.51, 0.64, 0.51, halfPi);
+    for (const s of sides) paint(ring, trim, s * 0.39, 0, -0.33, 0.9, 0.9, 1.4);
+    paint(round, trim, 0, 0, -0.35, 0.44, 0.29, 0.16);
+    const key = joint(body, 0, 2.19, -1.19);
+    const turns = Array.from({ length: 86 }, (_, i) => {
+      const a = (i / 85) * 9 * Math.PI;
+      return new T.Vector3(Math.cos(a) * 0.307, Math.sin(a) * 0.307, i / 85);
+    });
+    const spring = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(turns), 85, 0.057, 7, false),
+      new T.MeshPhongMaterial({ color: trim, shininess: 68 }));
+    spring.position.set(0, 1.45, 1.14);
+    body.add(spring);
+    paint(disc, maroon, 0, 0, 0, 1.03, 0.5, 1.03, halfPi);
+    paint(disc, white, 0, 0, -0.1, 1.052, 0.16, 1.052, halfPi);
+    paint(ball, red, 0, 0.084, 0.55, 1.43, 1.33, 1.35);
+    paint(ball, red, 0.516, -0.19, 0.44, 0.64, 0.7, 0.9, 0.28, -0.4);
+    paint(ball, 0xff8b78, -0.29, 0.53, 0.85, 0.3, 0.17, 0.27);
+    const glove = joint(body, 0, 1.45, 1.62);
+
+    function pose(player, elapsed, menu, motion, deckHeight) {
+      const speed = motion ? Math.min(player.speed / 8, 1) : 0;
+      const t = motion ? elapsed : 0;
+      const ext = player.extension;
+      const stomp = Math.sin(player.walk);
+      mech.position.set(player.x, 0.15 + deckHeight, player.z);
+      mech.rotation.y = menu ? 0.03 + 0.075 * Math.sin(t * 0.79) : player.visualAngle;
+      body.position.y = Math.sin(t * 3.3) * 0.046 + Math.abs(stomp) * speed * 0.135;
+      body.rotation.set(-0.08 * ext, 0, 0.057 * speed * stomp);
+      head.rotation.set(menu ? -0.046 : -0.17, menu ? 0.22 + 0.12 * Math.sin(t * 1.4) : 0, Math.sin(t * 2) * 0.054);
+      key.rotation.z = -player.walk * 0.71 + t * (player.charged ? 5.2 : 0.61);
+      for (let i = 0; i < 2; i++) {
+        const s = sides[i];
+        const swing = s * stomp * speed;
+        legs[i].rotation.x = swing * 0.67;
+        legs[i].position.y = 1.08 + Math.max(0, swing) * 0.19;
+        arms[i].rotation.x = -swing * 0.67 - 0.33 * ext - (menu && i === 1 ? 0.93 + Math.sin(t * 3) * 0.09 : 0.08);
+        arms[i].rotation.z = s * (0.21 + 0.27 * ext);
+        whiskers[i].rotation.z = s * (Math.sin(t * 4.5) * 0.08 + ext * 0.29);
+        brows[i].position.y = 0.325 - ext * 0.064 + (i === 1 ? Math.max(0, Math.cos(t * 2.1)) * 0.09 : 0);
+      }
+      spring.scale.z = (menu ? 0.82 + Math.sin(t * 3.3) * 0.085 : 0.46) + 2.83 * ext;
+      glove.position.z = 1.14 + spring.scale.z;
+      glove.scale.setScalar(1 + Math.max(0, ext) * (player.heavy ? 0.92 : 0.2));
+      glove.rotation.z = -0.45 + ext * 0.61;
+    }
+    let castsShadow = true;
+    return (player, elapsed, menu, motion, deckHeight) => {
+      if (menu !== castsShadow) {
+        castsShadow = menu;
+        mech.traverse(part => { part.castShadow = menu; });
+      }
+      pose(player, elapsed, menu, motion, deckHeight);
+    };
+  }
+
+  function buildDuck(parent) {
+    const orange = 0xff732a, lemon = 0xffd62b;
+    paint(ball, lemon, 0, 0, -0.08, 1.51, 1.21, 1.87);
+    paint(ball, lemon, 0, 0.65, 0.43, 1.32, 1.34, 1.31);
+    paint(ball, orange, 0, 0.5, 1.037, 0.84, 0.25, 0.67);
+    paint(ball, 0xde4a1a, 0, 0.397, 1.05, 0.68, 0.183, 0.55);
+    paint(ball, lemon, 0, 0.27, -0.8, 0.54, 0.51, 0.97, 0.6);
+    for (const s of [-1, 1]) {
+      paint(ball, ink, s * 0.375, 0.784, 0.933, 0.166, 0.228, 0.137);
+      paint(shapes.ball, white, s * 0.366, 0.827, 0.99, 0.069, 0.076, 0.056);
+      paint(ball, 0xffad16, s * 0.675, 0, -0.14, 0.32, 0.61, 1.11, 0.27);
+    }
+    return joint(parent);
+  }
+  return { buildBaron, buildDuck };
+}
