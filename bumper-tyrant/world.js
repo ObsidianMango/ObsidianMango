@@ -1,6 +1,6 @@
 import { buildDen, dens } from "./cabal.js?v=4";
 import { floodHalf, laneWidth, progress } from "./bosses.js?v=4";
-import { toyWorkshop } from "./toys.js?v=4";
+import { toyWorkshop } from "./toys.js?v=5";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -123,7 +123,8 @@ export function makeWorld(canvas, container, reducedMotion) {
   const mascot = buildDuck(showcase);
   const template = mascot.clone();
   const ratModels = [-1, 0, 1, 2].map(rank => buildRat(new THREE.Group(), rank));
-  const copyModel = buildRat(new THREE.Group(), 1, true);
+  const copyModel = buildRat(new THREE.Group(), 1, { copy: true });
+  const bowlerModel = buildRat(new THREE.Group(), -1, { bowler: true });
   const ratGroup = new THREE.Group();
   scene.add(ratGroup);
   const shield = new THREE.Mesh(new THREE.SphereGeometry(2.42, 18, 14), new THREE.MeshPhongMaterial({
@@ -340,7 +341,8 @@ export function makeWorld(canvas, container, reducedMotion) {
     for (let i = 0; i <= guards + copies; i++) {
       const boss = i === 0;
       const copy = i > guards;
-      const mesh = (copy ? copyModel : ratModels[boss ? rank + 1 : 0]).clone();
+      const model = copy ? copyModel : boss ? ratModels[rank + 1] : i % 2 === 1 ? bowlerModel : ratModels[0];
+      const mesh = model.clone();
       const shade = shadow.clone();
       mesh.castShadow = false;
       const royal = boss || copy;
@@ -576,11 +578,11 @@ export function makeWorld(canvas, container, reducedMotion) {
       const y = front.h + 0.59;
       add("cylinder", 0x852aea, front.x, y, front.z, 2.36, 0.39, 2.36, 0, front);
       add("cylinder", 0xe18bff, front.x, y + 0.22, front.z, 2.36, 0.1, 2.36, 0, front);
-      lookout = ratModels[0].clone();
+      lookout = bowlerModel.clone();
       lookout.position.set(front.x, y + 0.26, front.z);
       lookout.scale.setScalar(0.78);
       ratGroup.add(lookout);
-      front.h = y + 2.26;
+      front.h = y + 2.65;
       beacon.position.set(front.x, 0.19, front.z);
       beacon.visible = true;
     }

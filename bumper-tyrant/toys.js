@@ -226,18 +226,18 @@ export function toyWorkshop(T, shapes) {
     }
     return joint(parent);
   }
-  function buildRat(parent, rank, copy = false) {
+  function buildRat(parent, rank, { copy = false, bowler = false } = {}) {
     const royal = rank >= 0;
-    const coat = royal ? [0xb94b2a, 0xa225c1, 0x2853a1][rank] : 0x413466;
+    const coat = royal ? [0xb94b2a, 0xa225c1, 0x2853a1][rank] : bowler ? 0x181e2a : 0x413466;
     const fur = royal ? [0x73688e, 0xb48d81, 0x47475f][rank] : 0x94889f;
     const pink = 0xff829f;
     const { round, cone, box } = shapes;
     pipe([[0, 0.61, -0.4], [0.27, 0.31, -1.27], [1.04, 0.18, -1.44],
       [1.55, 0.24, -1.04], [1.71, 0.55, -0.49]], 0.087, pink);
     paint(ball, coat, 0, 0.89, 0, 1.78, 1.62, 1.51);
-    paint(ball, maroon, 0, 0.76, -0.47, 1.94, 1.32, 1.08);
+    paint(ball, bowler ? 0x191c29 : maroon, 0, 0.76, -0.47, 1.94, 1.32, 1.08);
     paint(disc, royal ? trim : ink, 0, 1.14, 0, 1.78, 0.18, 1.54);
-    paint(shapes.gem, royal ? 0x6affbb : red, 0, 1.12, 0.81, 0.51, 0.58, 0.32);
+    if (!bowler) paint(shapes.gem, royal ? 0x6affbb : red, 0, 1.12, 0.81, 0.51, 0.58, 0.32);
     paint(ball, fur, 0, 1.89, 0.12, 2.06, 1.67, 1.66);
     paint(ball, ink, 0, 1.95, 0.69, 1.95, 0.79, 0.79);
     for (const side of [-1, 1]) {
@@ -301,6 +301,18 @@ export function toyWorkshop(T, shapes) {
         else paint(shapes.gem, 0x91ffdc, 0, 4.25, 0.04, 0.89, 1.2, 0.85);
       }
       paint(shapes.gem, rank === 2 ? 0x56e5ff : red, 0, 2.796, 0.638, 0.35, 0.43, 0.24);
+    } else if (bowler) {
+      paint(disc, ink, 0, 2.63, 0.035, 1.38, 0.14, 1.14, 0, 0, -0.15);
+      paint(ball, 0x2a3548, 0.035, 2.82, 0.031, 1.06, 0.57, 0.89, 0, 0, -0.15);
+      paint(disc, 0x238b90, 0.02, 2.71, 0.031, 1.06, 0.11, 0.91, 0, 0, -0.15);
+      paint(round, white, 0, 0.99, 0.78, 0.42, 0.53, 0.16);
+      for (const side of [-1, 1]) {
+        paint(round, coat, side * 0.61, 0.44, -0.38, 0.67, 0.84, 1.17, 0.24, 0, side * 0.13);
+        paint(round, 0x465369, side * 0.27, 0.99, 0.873, 0.157, 0.57, 0.13, 0, 0, -side * 0.40);
+        paint(shapes.gem, 0x38beb6, side * 0.146, 1.16, 0.91, 0.285, 0.24, 0.14, 0, 0, -side * 0.25);
+      }
+      paint(ball, trim, 0, 1.16, 1, 0.14, 0.14, 0.13);
+      paint(ball, trim, 0, 0.66, 0.821, 0.11, 0.11, 0.10);
     } else {
       paint(ball, coat, 0, 2.544, 0, 1.44, 0.62, 1.27, 0, 0, 0.16);
       paint(ball, ink, 0, 2.385, 0.65, 1.39, 0.128, 0.82);

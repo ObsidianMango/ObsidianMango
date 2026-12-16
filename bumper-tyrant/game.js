@@ -21,7 +21,7 @@ main();
 
 async function main() {
   try {
-    const engine = await import("./world.js?v=4");
+    const engine = await import("./world.js?v=5");
     run(engine);
   } catch (error) {
     console.error(error);
