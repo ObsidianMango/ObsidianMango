@@ -12,6 +12,7 @@ const ui = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)])
 const saveKey = "bumper-tyrant-v1";
 const number = new Intl.NumberFormat("en-US");
 const clamp = (value, lower, upper) => Math.max(lower, Math.min(upper, value));
+const angleDelta = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const clock = seconds => Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const touchInput = matchMedia("(any-pointer: coarse)");
@@ -21,7 +22,7 @@ main();
 
 async function main() {
   try {
-    const engine = await import("./world.js?v=6");
+    const engine = await import("./world.js?v=7");
     run(engine);
   } catch (error) {
     console.error(error);
@@ -60,6 +61,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   const stick = { pointer: null, x: 0, y: 0 };
   const popups = [];
   const player = {};
+  const previousGlove = { x: 0, y: 0, z: 0, bodyX: 0, bodyZ: 0, valid: false };
+  const gloveRadius = 0.68;
   const ducks = world.ducks;
   let hunt = true;
   let free = false;
@@ -102,7 +105,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       charged: false, lock: null,
       x: 0, z: 1.48, vx: 0, vz: 0, speed: 0, walk: 0, angle: menu ? 0.6 : startAngle,
       visualAngle: menu ? 0.6 : startAngle, extension: 0, heavy: false, swing: smashLength,
-      whipSide: 1, whipArc: 0, hitId: 0
+      whipSide: 1, whipArc: 0, hitId: 0, turnFlex: 0
     });
   }
 
@@ -117,6 +120,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     pad.x = pad.y = 0;
     pad.held = false;
     pad.sweep = false;
+    previousGlove.valid = false;
     destination = null;
     pressId = null;
     releaseSweep();
@@ -388,7 +392,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       if (action) ui.mission.textContent = action;
       const hint = round.won ? den.boss + " defeated!" : fight ? fightHint(fight) : !surface
         ? "Smash the vats to start the fight." : round.hatch
-        ? "Hatch uncovered! Step onto it to descend." : "Clear every building. Hold Sweep to keep smashing.";
+        ? "Hatch uncovered! Step onto it to descend." : "Turn sharply to swing the glove into buildings.";
       if (ui.tactic.textContent !== hint) ui.tactic.textContent = hint;
       ui.tactic.dataset.phase = fight?.phase ?? (surface && round.hatch ? "open" : "search");
     }
@@ -460,7 +464,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   function move(dt) {
     let sx = stick.x + pad.x + Number(pressed("ArrowRight", "KeyD")) - Number(pressed("ArrowLeft", "KeyA"));
     let sy = stick.y + pad.y + Number(pressed("ArrowDown", "KeyS")) - Number(pressed("ArrowUp", "KeyW"));
-    if (Math.hypot(sx, sy) > 0.12) {
+    const steering = Math.hypot(sx, sy) > 0.12;
+    if (steering) {
       destination = null;
       releaseSweep();
     } else if (destination?.hp <= 0 || destination?.fly > 0) destination = null;
@@ -511,8 +516,13 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     } else {
       player.vz = 0;
     }
-    const rotation = player.angle - player.visualAngle;
-    player.visualAngle += Math.atan2(Math.sin(rotation), Math.cos(rotation)) * (1 - Math.exp(-24 * dt));
+    const rotation = angleDelta(player.angle - player.visualAngle);
+    player.visualAngle += rotation * (1 - Math.exp(-24 * dt));
+    player.turnFlex = Math.max(0, player.turnFlex - 2.85 * dt);
+    if (steering && !swinging && !round.underground && Math.abs(rotation) > 0.40) {
+      const force = Math.min(1, (Math.abs(rotation) - 0.28) / 1.18);
+      player.turnFlex = Math.max(player.turnFlex, force);
+    }
     const travel = Math.sqrt(distance);
     player.walk += travel * 2.52;
     player.speed = travel / dt;
@@ -549,6 +559,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     if (player.heavy) round.energy = 0;
     player.lock = target;
     player.whipSide *= -1;
+    player.turnFlex = 0;
     if (target) player.angle = aimAt(target);
     player.swing = 0;
     pendingSmash = 0;
@@ -604,7 +615,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
         && Math.abs(b.z - duck.z) < b.d * 0.5 + duck.power);
       if (touched.length) {
         world.burst(duck.x, duck.z, 2.4, 0xffe544);
-        demolish(touched, true, duck);
+      demolish(touched, true, { duck });
       }
     }
   }
@@ -820,7 +831,78 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     }
   }
 
-  function demolish(pending, heavy, duck = null) {
+  function gloveTouches(b, x, y, z) {
+    const dx = Math.max(0, Math.abs(x - b.x) - b.w / 2);
+    const dy = Math.max(0, 0.15 - y, y - b.h - 0.15);
+    const dz = Math.max(0, Math.abs(z - b.z) - b.d / 2);
+    return dx * dx + dy * dy + dz * dz <= gloveRadius * gloveRadius;
+  }
+
+  function momentumImpact(center, dt) {
+    const from = previousGlove;
+    const radius0 = Math.hypot(from.x - from.bodyX, from.z - from.bodyZ);
+    const radius1 = Math.hypot(center.x - player.x, center.z - player.z);
+    const yaw0 = Math.atan2(from.x - from.bodyX, from.z - from.bodyZ);
+    const yaw1 = Math.atan2(center.x - player.x, center.z - player.z);
+    const turn = angleDelta(yaw1 - yaw0);
+    const arc = Math.abs(turn) * (radius0 + radius1) / 2;
+    const sidewaysSpeed = arc / dt;
+    const travel = Math.hypot(center.x - from.x, center.z - from.z);
+    if (sidewaysSpeed < 7.3 || travel / dt < 7.6) return;
+
+    const dx = player.x - from.bodyX, dz = player.z - from.bodyZ;
+    const reach = Math.max(radius0, radius1) + gloveRadius + Math.hypot(dx, dz);
+    // Sweep around the moving pivot so fast turns do not cut across the arc.
+    const candidates = buildings.filter(b => b.hp > 0
+      && Math.abs(b.x - player.x) <= reach + b.w / 2
+      && Math.abs(b.z - player.z) <= reach + b.d / 2
+      && !gloveTouches(b, from.x, from.y, from.z));
+    if (!candidates.length) return;
+    const steps = Math.max(1, Math.ceil((arc + Math.hypot(dx, dz) + Math.abs(radius0 - radius1)) / 0.22));
+    const hits = [];
+    let impactX, impactZ;
+    for (let i = 1; i <= steps && candidates.length; i++) {
+      const u = i / steps;
+      const yaw = yaw0 + turn * u, radius = radius0 + (radius1 - radius0) * u;
+      const x = from.bodyX + dx * u + Math.sin(yaw) * radius;
+      const y = from.y + (center.y - from.y) * u;
+      const z = from.bodyZ + dz * u + Math.cos(yaw) * radius;
+      for (let j = candidates.length - 1; j >= 0; j--) {
+        if (!gloveTouches(candidates[j], x, y, z)) continue;
+        if (hits.length === 0) {
+          impactX = x;
+          impactZ = z;
+        }
+        hits.push(candidates[j]);
+        candidates.splice(j, 1);
+      }
+    }
+    if (hits.length === 0) return;
+
+    const incomingX = center.x - from.x, incomingZ = center.z - from.z;
+    const cos = Math.cos(player.visualAngle), sin = Math.sin(player.visualAngle);
+    const rebound = -Math.min(7, sidewaysSpeed * 0.3) / travel;
+    world.deflectGlove(rebound * (incomingX * cos - incomingZ * sin), rebound * (incomingX * sin + incomingZ * cos));
+    const heavy = sidewaysSpeed >= 20;
+    world.burst(impactX, impactZ, heavy ? 3.45 : 2.1, 0x83ffde);
+    demolish(hits, heavy, { momentumYaw: Math.atan2(incomingX, incomingZ) });
+  }
+
+  function sampleGlove(center, dt) {
+    if (!center) {
+      previousGlove.valid = false;
+      return;
+    }
+    if (previousGlove.valid && player.turnFlex > 0.08 && player.swing === smashLength) momentumImpact(center, dt);
+    previousGlove.x = center.x;
+    previousGlove.y = center.y;
+    previousGlove.z = center.z;
+    previousGlove.bodyX = player.x;
+    previousGlove.bodyZ = player.z;
+    previousGlove.valid = true;
+  }
+
+  function demolish(pending, heavy, { duck = null, momentumYaw = null } = {}) {
     const chargedBefore = round.energy >= 100;
     const startedBelowQuota = round.smashed < districts[pick].quota;
     let poppedClock = false;
@@ -845,7 +927,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       const points = rewards[b.type] * chainHit() * (duck ? 2 : 1);
       round.score += points;
       round.energy = Math.min(100, round.energy + (heavy ? 12 : 23));
-      world.breakBuilding(b, heavy, duck ? duck.yaw : player.angle);
+      world.breakBuilding(b, heavy, momentumYaw ?? duck?.yaw ?? player.angle);
       showPop("+" + number.format(points), b.x, b.h + 0.55, b.z, clocks);
       if (clocks) {
         poppedClock = true;
@@ -874,7 +956,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       announce("District cleared! Keep smashing for a medal upgrade.");
     } else if (duck && hits > 0) {
       announce("Duck strike · Double points", 1.1);
-    } else if (heavy && hits > 0) {
+    } else if (heavy && hits > 0 && momentumYaw === null) {
       announce("MEGA SMASH");
     }
     if (!hunt && round.smashed >= buildings.length) finish();
@@ -1112,14 +1194,20 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
         player.whipArc = player.whipSide * Math.sin(recovery * Math.PI) * (player.heavy ? 3.08 : 2.31);
       }
       if (before < landing && player.swing >= landing) impact();
-      if (timed && !round.won && round.time === 0) finish();
-      updateHud();
     }
     settle = Math.max(0, settle - dt);
     if (mode === "playing" || mode === "menu" || (mode === "results" && settle > 0) || dirtyDraw) {
       const step = mode === "paused" ? 0 : dt;
       sceneTime += step;
       shake = Math.max(0, shake - step * 1.8);
+      const surface = mode === "playing" && !round.underground && !round.transition && !round.hatch;
+      const center = world.poseBaron(player, sceneTime, step, mode, surface);
+      sampleGlove(center, step);
+      if (mode === "playing") {
+        const timed = !free && (!hunt || round.underground);
+        if (timed && !round.won && round.time === 0) finish();
+        else updateHud();
+      }
       const target = mode === "playing" && !round.transition
         ? destination || (hunt ? objective() : targetAt(player.angle, true)) : null;
       world.render(player, sceneTime, step, mode, target, shake, round?.fight);

@@ -231,6 +231,7 @@ export function toyWorkshop(T, shapes) {
     const velocity = new T.Vector3();
     const rest = new T.Vector3();
     const force = new T.Vector3();
+    const contactCenter = new T.Vector3();
     let lastHit = 0, wasMenu = true;
 
     function pose(player, elapsed, menu, motion, deckHeight, dt) {
@@ -267,7 +268,7 @@ export function toyWorkshop(T, shapes) {
       lastHit = player.hitId;
       if (motion && dt > 0) {
         const turn = Math.sin(player.angle - player.visualAngle);
-        rest.set(menu ? Math.sin(t * 2.4) * 0.69 : -1.53 * turn + 0.72 * speed * stomp,
+        rest.set(menu ? Math.sin(t * 2.4) * 0.69 : -(1.53 + player.turnFlex * 0.69) * turn + 0.72 * speed * stomp,
           menu ? Math.cos(t * 3.6) * 0.15 : 0.24 * speed * Math.sin(player.walk * 2.12),
           0.12 * speed * stomp);
         const steps = Math.ceil(dt / 0.009);
@@ -279,7 +280,8 @@ export function toyWorkshop(T, shapes) {
       }
       const arc = motion ? player.whipArc : 0;
       const braced = 1 - Math.max(0, ext) ** 2;
-      const length = (menu ? 1.02 : 1.23) + ext * (player.heavy ? 2.66 : 2.03) + wobble.z * braced;
+      const length = (menu ? 1.02 : 1.23) + 0.68 * player.turnFlex
+        + ext * (player.heavy ? 2.66 : 2.03) + wobble.z * braced;
       const sway = Math.min(3.55, Math.max(-3.55, arc + wobble.x * braced));
       spring.bend(sway, Math.max(-0.67, -0.33 + 0.42 * ext + wobble.y * braced),
         Math.max(0.58, length), arc * 0.29 - wobble.x * 0.36);
@@ -289,13 +291,20 @@ export function toyWorkshop(T, shapes) {
       glove.scale.setScalar(1 + Math.max(0, ext) * (player.heavy ? 0.71 : 0.16));
     }
     let castsShadow = true;
-    return (player, elapsed, menu, motion, deckHeight, dt) => {
+    function animate(player, elapsed, menu, motion, deckHeight, dt, sample) {
       if (menu !== castsShadow) {
         castsShadow = menu;
         mech.traverse(part => { part.castShadow = menu; });
       }
       pose(player, elapsed, menu, motion, deckHeight, dt);
-    };
+      if (sample) return glove.localToWorld(contactCenter.set(0, 0.084, 0.55));
+    }
+    function deflect(x, z) {
+      velocity.x += x;
+      velocity.y += 1.8;
+      velocity.z += z;
+    }
+    return { animate, deflect };
   }
 
   function buildDuck(parent) {

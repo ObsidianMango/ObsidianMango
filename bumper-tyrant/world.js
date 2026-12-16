@@ -1,6 +1,6 @@
 import { buildDen, dens } from "./cabal.js?v=4";
 import { floodHalf, laneWidth, progress } from "./bosses.js?v=4";
-import { toyWorkshop } from "./toys.js?v=6";
+import { toyWorkshop } from "./toys.js?v=7";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -104,7 +104,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   let height = 1;
   let needsCameraSnap = true;
 
-  const pose = buildBaron(scene);
+  const baron = buildBaron(scene);
   const ducks = [];
   const showcase = new THREE.Group();
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.2, 0.65, 56),
@@ -982,10 +982,14 @@ export function makeWorld(canvas, container, reducedMotion) {
 
   let zoom = 1;
   let centerBias = 1;
+  function poseBaron(player, elapsed, dt, mode, sample) {
+    const menu = mode === "menu";
+    return baron.animate(player, elapsed, menu, !reducedMotion, menu ? 6.03 : 0, dt, sample);
+  }
+
   function render(player, elapsed, dt, mode, target, shake, fight) {
     const menu = mode === "menu";
     const t = reducedMotion ? 0 : elapsed;
-    pose(player, elapsed, menu, !reducedMotion, menu ? 6.03 : 0, dt);
     shadow.position.set(player.x + 0.1, menu ? 6.19 : 0.179, player.z - 0.2);
     const narrow = camera.aspect < 0.96;
     if (menu) {
@@ -1106,5 +1110,8 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     return nearest;
   }
-  return { load, enterDen, revealHatch, rats, resize, fitMenu, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks };
+  return {
+    load, enterDen, revealHatch, rats, resize, fitMenu, poseBaron,
+    deflectGlove: baron.deflect, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks
+  };
 }
