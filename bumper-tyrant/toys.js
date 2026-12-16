@@ -226,5 +226,52 @@ export function toyWorkshop(T, shapes) {
     }
     return joint(parent);
   }
-  return { buildBaron, buildDuck };
+  function buildRat(parent, rank) {
+    const royal = rank >= 0;
+    const coat = royal ? [0x9731d3, 0xd52961, 0x2853a1][rank] : 0x413466;
+    const fur = royal ? [0x73688e, 0xb48d81, 0x47475f][rank] : 0x94889f;
+    const pink = 0xff829f;
+    const { round, cone, box } = shapes;
+    pipe([[0, 0.61, -0.4], [0.27, 0.31, -1.27], [1.04, 0.18, -1.44],
+      [1.55, 0.24, -1.04], [1.71, 0.55, -0.49]], 0.087, pink);
+    paint(ball, coat, 0, 0.89, 0, 1.78, 1.62, 1.51);
+    paint(ball, maroon, 0, 0.76, -0.47, 1.94, 1.32, 1.08);
+    paint(disc, royal ? trim : ink, 0, 1.14, 0, 1.78, 0.18, 1.54);
+    paint(shapes.gem, royal ? 0x6affbb : red, 0, 1.12, 0.81, 0.51, 0.58, 0.32);
+    paint(ball, fur, 0, 1.89, 0.12, 2.06, 1.67, 1.66);
+    paint(ball, ink, 0, 1.95, 0.69, 1.95, 0.79, 0.79);
+    for (const side of [-1, 1]) {
+      paint(ball, fur, side * 0.97, 2.41, -0.07, 0.96, 1.03, 0.52, 0, side * 0.21);
+      paint(ball, pink, side * 0.99, 2.434, 0.083, 0.69, 0.73, 0.38, 0, side * 0.21);
+      paint(ball, 0xffed9c, side * 0.46, 1.97, 1.02, 0.432, 0.325, 0.16, 0, 0, side * 0.32);
+      paint(ball, red, side * 0.411, 1.952, 1.098, 0.147, 0.235, 0.067);
+      paint(round, black, side * 0.482, 2.126, 1.07, 0.65, 0.152, 0.18, 0, 0, side * 0.4);
+      paint(ball, 0xdad0dc, side * 0.242, 1.615, 1.047, 0.718, 0.5, 0.746);
+      paint(box, white, side * 0.125, 1.325, 1.277, 0.21, 0.399, 0.141);
+      for (const offset of [-1, 1]) {
+        paint(box, ink, side * 0.875, 1.63 + offset * 0.12, 1.12, 1.01, 0.043, 0.052, 0, side * 0.22, side * offset * 0.15);
+      }
+      paint(ball, pink, side * 0.53, 0.194, 0.245, 0.64, 0.39, 0.94);
+      paint(ball, coat, side * 0.845, 0.777, 0.396, 0.45, 0.65, 0.863, 0.6);
+      paint(ball, pink, side * 0.732, 0.686, 0.727, 0.399, 0.38, 0.44);
+    }
+    paint(ball, 0xe73f6a, 0, 1.77, 1.431, 0.427, 0.353, 0.29);
+    if (royal) {
+      paint(bell, trim, 0, 2.69, 0, 1.34, 0.384, 1.24);
+      paint(disc, brass, 0, 2.553, 0, 1.24, 0.105, 1.18);
+      for (let i = 0; i < 6; i++) {
+        const x = Math.sin(i * Math.PI / 3) * 0.5;
+        const z = Math.cos(i * Math.PI / 3) * 0.5;
+        paint(cone, trim, x, 3.02, z, 0.46, 0.5, 0.46);
+        paint(shapes.ball, trim, x, 3.27, z, 0.17, 0.17, 0.17);
+      }
+      paint(shapes.gem, red, 0, 2.796, 0.638, 0.35, 0.43, 0.24);
+    } else {
+      paint(ball, coat, 0, 2.544, 0, 1.44, 0.62, 1.27, 0, 0, 0.16);
+      paint(ball, ink, 0, 2.385, 0.65, 1.39, 0.128, 0.82);
+    }
+    return joint(parent);
+  }
+
+  return { buildBaron, buildDuck, buildRat };
 }

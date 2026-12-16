@@ -1,4 +1,5 @@
-import { toyWorkshop } from "./toys.js?v=2";
+import { buildDen, dens } from "./cabal.js?v=3";
+import { toyWorkshop } from "./toys.js?v=3";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -93,7 +94,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     clockFace: new THREE.CylinderGeometry(0.5, 0.5, 1, 20).rotateX(Math.PI / 2)
   };
   const matte = new THREE.MeshLambertMaterial();
-  const { buildBaron, buildDuck } = toyWorkshop(THREE, shapes);
+  const { buildBaron, buildDuck, buildRat } = toyWorkshop(THREE, shapes);
   const city = new THREE.Group();
   scene.add(city);
   let cityMeshes = {};
@@ -120,6 +121,29 @@ export function makeWorld(canvas, container, reducedMotion) {
   scene.add(showcase);
   const mascot = buildDuck(showcase);
   const template = mascot.clone();
+  const ratModels = [-1, 0, 1, 2].map(rank => buildRat(new THREE.Group(), rank));
+  const ratGroup = new THREE.Group();
+  scene.add(ratGroup);
+  const shield = new THREE.Mesh(new THREE.SphereGeometry(2.42, 18, 14), new THREE.MeshPhongMaterial({
+    color: 0x9b64ff, emissive: 0x512fc7, transparent: true, opacity: 0.35, depthWrite: false
+  }));
+  const hoop = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.055, 6, 48),
+    new THREE.MeshBasicMaterial({ color: 0xe4c3ff }));
+  shield.add(hoop);
+  scene.add(shield);
+  const rats = [];
+  let den = false;
+  let mascotRat;
+  let lookout;
+  const beacon = new THREE.Mesh(new THREE.RingGeometry(1.97, 2.14, 30),
+    new THREE.MeshBasicMaterial({ color: 0xce62ff, side: THREE.DoubleSide }));
+  beacon.rotation.x = -Math.PI / 2;
+  scene.add(beacon);
+  const vatBeacons = Array.from({ length: 4 }, () => {
+    const marker = beacon.clone();
+    scene.add(marker);
+    return marker;
+  });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(105, 20, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } },
@@ -218,7 +242,95 @@ export function makeWorld(canvas, container, reducedMotion) {
     bases.count = 0;
   }
 
-  function load(district, menu = false) {
+  function batches() {
+    const parts = {};
+    function add(kind, color, x, y, z, sx, sy, sz, yaw = 0, owner = null) {
+      const batch = parts[kind] ?? (parts[kind] = []);
+      const part = { color, x, y, z, sx, sy, sz, yaw };
+      if (owner) owner.parts.push({ kind, index: batch.length, ...part });
+      batch.push(part);
+    }
+    function bake() {
+      for (const [name, list] of Object.entries(parts)) {
+        const instances = new THREE.InstancedMesh(shapes[name], matte, list.length);
+        for (const [i, part] of list.entries()) {
+          dummy.position.set(part.x, part.y, part.z);
+          dummy.scale.set(part.sx, part.sy, part.sz);
+          dummy.rotation.set(0, part.yaw, 0);
+          dummy.updateMatrix();
+          instances.setMatrixAt(i, dummy.matrix);
+          instances.setColorAt(i, tint.setHex(part.color));
+        }
+        instances.instanceMatrix.needsUpdate = true;
+        instances.castShadow = true;
+        instances.receiveShadow = true;
+        cityMeshes[name] = instances;
+        city.add(instances);
+      }
+    }
+    return { add, bake };
+  }
+
+  function enterDen(rank) {
+    den = true;
+    clearEffects();
+    clearCity();
+    clearActors();
+    sky.visible = false;
+    renderer.setClearColor(0x0c0c23);
+    scene.fog.color.setHex(0x110d2c);
+    scene.fog.near = 31;
+    scene.fog.far = 58;
+    sunlight.intensity = 1.63;
+    rim.color.setHex(dens[rank].glow);
+    Object.assign(sunlight.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24 });
+    sunlight.shadow.camera.updateProjectionMatrix();
+    sunlight.shadow.needsUpdate = true;
+    needsCameraSnap = true;
+    const { add, bake } = batches();
+    buildDen(rank, add, buildings);
+    bake();
+    for (let i = 0; i <= 2 + rank; i++) {
+      const boss = i === 0;
+      const mesh = ratModels[boss ? rank + 1 : 0].clone();
+      const shade = shadow.clone();
+      mesh.castShadow = false;
+      mesh.scale.setScalar(boss ? 1.19 : 0.76);
+      shade.scale.setScalar(boss ? 1.05 : 0.62);
+      ratGroup.add(mesh, shade);
+      rats.push({
+        type: boss ? "boss" : "guard", hp: boss ? 2 + rank : 1, shield: boss,
+        x: 0, z: 0, w: boss ? 3.2 : 2.02, d: boss ? 3.1 : 2, h: boss ? 4 : 2,
+        angle: boss ? Math.PI + 0.42 : (i - 1) * tau / (2 + rank),
+        direction: boss ? -1 : 1, yaw: 0, cooldown: 0, tumble: 0, mesh, shade
+      });
+    }
+    return buildings;
+  }
+
+  function clearActors() {
+    for (const duck of ducks) scene.remove(duck.mesh, duck.shadow);
+    ducks.length = 0;
+    rats.length = 0;
+    ratGroup.clear();
+    shield.visible = false;
+    beacon.visible = false;
+    for (const marker of vatBeacons) marker.visible = false;
+    mascotRat = null;
+    lookout = null;
+  }
+
+  function load(district, menu = false, hunt = false) {
+    den = false;
+    clearActors();
+    mascot.visible = !hunt;
+    if (hunt && menu) {
+      mascotRat = ratModels[districts.indexOf(district) + 1].clone();
+      ratGroup.add(mascotRat);
+    }
+    sky.visible = true;
+    sunlight.intensity = 2.42;
+    rim.color.setHex(0xb4efff);
     const span = menu ? 10 : 48;
     Object.assign(sunlight.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: 103 });
     sunlight.shadow.camera.updateProjectionMatrix();
@@ -236,15 +348,10 @@ export function makeWorld(canvas, container, reducedMotion) {
     renderer.setClearColor(district.sky);
     scene.fog.color.setHex(district.sky);
     const rng = seededRandom(district.seed);
-    const parts = {};
+    const { add, bake } = batches();
     const between = (lo, hi) => lo + rng() * (hi - lo);
     const choose = (values) => values[Math.floor(rng() * values.length)];
 
-    function add(kind, color, x, y, z, sx, sy, sz, yaw = 0, owner = null) {
-      const batch = parts[kind] ?? (parts[kind] = []);
-      if (owner) owner.parts.push({ kind, index: batch.length, x, y, z, sx, sy, sz, yaw, color });
-      batch.push({ color, x, y, z, sx, sy, sz, yaw });
-    }
     function tree(x, z, scale = 1) {
       add("cylinder", 0x684f50, x, 0.65 * scale, z, 0.34 * scale, 1.3 * scale, 0.34 * scale);
       if (district.landmark === "sundae") {
@@ -379,6 +486,7 @@ export function makeWorld(canvas, container, reducedMotion) {
         }
         if (plaza) {
           building(-2.98, 2.87, "house", district.colors[0]);
+          buildings[buildings.length - 1].front = hunt && !menu;
           building(2.05, -2, "house", district.colors[1]);
           tree(1.23, -3.46, 0.86);
           continue;
@@ -411,24 +519,20 @@ export function makeWorld(canvas, container, reducedMotion) {
       add("ball", 0xffeee4, x, y, z, 10, 1.65, 3.8, angle);
       add("ball", 0xfff6ef, x + 1.2, y + 0.65, z, 4.7, 2.6, 4.1, angle);
     }
-    for (const [name, list] of Object.entries(parts)) {
-      const instances = new THREE.InstancedMesh(shapes[name], matte, list.length);
-      for (const [i, part] of list.entries()) {
-        dummy.position.set(part.x, part.y, part.z);
-        dummy.scale.set(part.sx, part.sy, part.sz);
-        dummy.rotation.set(0, part.yaw, 0);
-        dummy.updateMatrix();
-        instances.setMatrixAt(i, dummy.matrix);
-        instances.setColorAt(i, tint.setHex(part.color));
-      }
-      instances.instanceMatrix.needsUpdate = true;
-      instances.castShadow = true;
-      instances.receiveShadow = true;
-      cityMeshes[name] = instances;
-      city.add(instances);
+    if (hunt && !menu) {
+      const front = buildings.find(b => b.front);
+      const y = front.h + 0.59;
+      add("cylinder", 0x852aea, front.x, y, front.z, 2.36, 0.39, 2.36, 0, front);
+      add("cylinder", 0xe18bff, front.x, y + 0.22, front.z, 2.36, 0.1, 2.36, 0, front);
+      lookout = ratModels[0].clone();
+      lookout.position.set(front.x, y + 0.26, front.z);
+      lookout.scale.setScalar(0.78);
+      ratGroup.add(lookout);
+      front.h = y + 2.26;
+      beacon.position.set(front.x, 0.19, front.z);
+      beacon.visible = true;
     }
-    for (const duck of ducks) scene.remove(duck.mesh, duck.shadow);
-    ducks.length = 0;
+    bake();
     if (!menu) {
       for (const [x, z] of [[2.89, 1.16], [-4.74, -5], [5.1, 10], [13.9, -13], [-15, 4.8], [-14, -17], [5, -23], [23, 0], [-4.7, 22]]) {
         const mesh = template.clone();
@@ -511,6 +615,10 @@ export function makeWorld(canvas, container, reducedMotion) {
   }
 
   function breakBuilding(b, heavy, yaw) {
+    if (b.front) {
+      lookout.visible = false;
+      beacon.visible = false;
+    }
     dummy.position.set(b.x, -1, b.z);
     dummy.scale.setScalar(0.0001);
     dummy.updateMatrix();
@@ -626,6 +734,39 @@ export function makeWorld(canvas, container, reducedMotion) {
     camera.updateProjectionMatrix();
   }
 
+  function drawRats(t, dt) {
+    for (const [i, vat] of buildings.entries()) {
+      const marker = vatBeacons[i];
+      marker.visible = vat.hp > 0;
+      marker.position.set(vat.x, 0.19, vat.z);
+      marker.scale.setScalar(1 + Math.sin(t * 5) * 0.09);
+    }
+    for (const rat of rats) {
+      const { mesh, shade } = rat;
+      const boss = rat.type === "boss";
+      if (boss) {
+        shield.visible = rat.shield;
+        shield.position.set(rat.x, 2.17, rat.z);
+        hoop.rotation.set(1.22, Math.sin(t * 2) * 0.37, 0);
+      }
+      if (rat.hp <= 0) {
+        shade.visible = false;
+        rat.tumble += dt;
+        const u = Math.min(1, rat.tumble / 0.77);
+        mesh.visible = !reducedMotion && u < 1;
+        mesh.position.set(rat.x + Math.sin(rat.yaw) * u * 4, 0.19 + 7 * Math.sin(u * Math.PI),
+          rat.z + Math.cos(rat.yaw) * u * 4);
+        mesh.rotation.x = u * tau * 1.7;
+        mesh.scale.setScalar((boss ? 1.19 : 0.76) * (1 - u * u));
+        continue;
+      }
+      const hop = reducedMotion ? 0 : Math.abs(Math.sin(t * 8 + rat.angle)) * 0.21;
+      mesh.position.set(rat.x, 0.15 + hop, rat.z);
+      mesh.rotation.set(boss && rat.cooldown > 0.31 ? -0.28 : 0, rat.yaw, hop * 0.41);
+      shade.position.set(rat.x, 0.165, rat.z);
+    }
+  }
+
   function render(player, elapsed, dt, mode, target, shake) {
     const menu = mode === "menu";
     const t = reducedMotion ? 0 : elapsed;
@@ -646,7 +787,17 @@ export function makeWorld(canvas, container, reducedMotion) {
       mascot.position.set(2.33, 6.75 + Math.sin(t * 3) * 0.06, 1.21);
       mascot.rotation.y = 0.12 + Math.sin(t * 1.7) * 0.17;
       mascot.rotation.z = Math.sin(t * 3.6) * 0.091;
+      if (mascotRat) {
+        mascotRat.scale.setScalar(0.69);
+        mascotRat.position.set(2.31, 6.18 + Math.abs(Math.sin(t * 3)) * 0.064, 1.03);
+        mascotRat.rotation.set(0, 0.15 + Math.sin(t * 1.77) * 0.25, Math.sin(t * 2.2) * 0.054);
+      }
     } else {
+      if (lookout) {
+        lookout.rotation.y = 0.85 + Math.sin(t * 3) * 0.27;
+        beacon.scale.setScalar(1 + Math.sin(t * 5) * 0.09);
+      }
+      if (den) drawRats(t, dt);
       if (camera.view?.enabled) camera.clearViewOffset();
       for (const duck of ducks) {
         const phase = duck.phase;
@@ -705,7 +856,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     ray.setFromCamera(pointer, camera);
     let nearest;
     let depth = Infinity;
-    for (const b of [...buildings, ...ducks]) {
+    for (const b of [...buildings, ...ducks, ...rats]) {
       if (b.hp <= 0 || b.fly > 0) continue;
       const extra = b.type === "duck" ? 0.27 : 0.085;
       bounds.min.set(b.x - b.w / 2 - extra, 0, b.z - b.d / 2 - extra);
@@ -720,5 +871,5 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     return nearest;
   }
-  return { load, resize, fitMenu, render, screenPoint, pickTarget, breakBuilding, crack, burst, ducks };
+  return { load, enterDen, rats, resize, fitMenu, render, screenPoint, pickTarget, breakBuilding, crack, burst, ducks };
 }
