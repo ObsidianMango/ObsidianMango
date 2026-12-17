@@ -4,6 +4,19 @@ A separate edition of Parkside Next, derived from the original game source. Play
 
 Includes 28 challenge levels (24 training lots plus Marine Park, Riverview Hospital, Church Street and Undici) plus unlockable Free Roam. The detailed fleet, Gold unlocks, upgrades, interiors, scratch-offs, casino games, demolition contracts, pedestrians, Hulk actions, weapons, webs and peer-to-peer multiplayer are retained.
 
+## Wreck Rush
+
+Pick a vehicle and an unlocked training lot or real location, then choose **Wreck Rush**. The vehicle gets temporary impact armor. Smash props, parked cars and buildings for 60 seconds of simulation time. A new target within four seconds adds 0.5× to the chain multiplier, up to 3×. The vehicle score multiplier also applies. The same target can only score once. The run banks automatically when the time expires or the lot is clear. Pause stops the clock. Restarting resets the entire attempt.
+
+Rush records are separate for each lot and starting vehicle. Destruction medals earned during a rush still count toward normal unlocks. Free Roam and multiplayer keep their original rules. Select **Play** for the untimed game.
+
+## Reading the route
+
+- Tap the map or press **M** to switch between the vehicle view and an overview. The dashed line is a bearing to the objective. Watch for curbs and obstacles along the way.
+- In Park, drive through each illuminated gate in sequence. An **R** means reverse through it. After the last gate the local map zooms in near the bay and shows the vehicle footprint, heading and time left to hold still. The semi has a separate trailer footprint.
+- In Destroy and Wreck Rush, the white ring marks a nearby scoring target. A destroyed target drops off the map. Pause to see the whole lot.
+- Selecting the 18-wheeler opens Church Street by default. Other lots remain available for demolition. The garage flags bays too small for the selected vehicle.
+
 ## Park or destroy
 
 Every challenge level has separate parking and destruction medals. Existing parking ratings, cash, vehicle upgrades and unlocks remain in their original storage namespace. Either medal counts toward training progression and Free Roam unlocks.
@@ -53,6 +66,8 @@ Serve the repository over HTTP to play locally. On `localhost` the existing `win
 | Level catalog and authored layouts | `level-catalog.js`, `parking-lots.js`, `real-marine-park.js`, `real-riverview.js`, `secret-city.js` |
 | Physics/destruction | `city-broadphase.js`, `contact-tracking.js`, `crush-contact.js`, `destructible-environment.js`, `contents-debris.js`, `parked-traffic.js` |
 | Scene batching | `traffic-lod.js`, `city-shells.js`, `secret-detail.js` |
+| HUD, route beacons and tire tracks | `route-display.js`, `driving-effects.js` |
+| Wreck Rush chains | `wreck-rush.js` |
 | Parking and progression | `gate-crossing.js`, `run-scoring.js`, `destruction-loop.js`, `demolition-contracts.js` |
 | Multiplayer | `multiplayer.js`, `multiplayer-visuals.js`, `duel-rules.js`, `local-peer.js`, `room-peer.js` |
 | Save and release boundaries | `progress-storage.js`, `release.js`, `tools/build-release.mjs` |

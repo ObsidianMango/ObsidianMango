@@ -1,3 +1,5 @@
+import {createWreckRush,RUSH_SECONDS} from './wreck-rush.js';
+import {createDrivingEffects,createRouteBeacon} from './driving-effects.js';
 import {createLevelDestruction,MEDAL_NAMES} from './level-destruction.js';
 import {createTossHoop} from './toss-hoops.js';
 import {createSemiTrailer,createTrailerReverseGuide} from './semi-truck.js';
@@ -43,6 +45,7 @@ import {createHitFeedback} from './hit-feedback.js';
 import {createParkedTraffic} from './parked-traffic.js';
 import {createPedestrians} from './pedestrians.js';
 import * as C from './cannon-es.js';
+import {createRouteDisplay,parkingCue,bayFits} from './route-display.js';
 import {installTouchGuard} from './touch-guard.js';
 import {buildRoadster} from './roadster-model.js';
 import {VEHICLES} from './garage-models.js';
@@ -73,9 +76,12 @@ scene.add(camera);const boundary=createWorldBoundary({T,C,world,groundMat});
 const lots=buildLots({T,C,scene,world,groundMat}),obstacles=lots.obstacles,loose=[],sparks=[],sparkPool=[],sparkMaterials=[new T.MeshBasicMaterial({color:0xffba56}),new T.MeshBasicMaterial({color:0xfff4c5})];
 const barrelEffects=createBarrelEffects(T,scene);let trafficLOD=null,hospitalLOD=null;let cityShells=null;let contracts=null;let secretView=null,objective=null,destructionLoop=null,objectiveClock=0,secretClear=null;try{secretClear=JSON.parse(progressStorage.getItem('parkside-streets-secret-clear-v1')||'null');}catch{}
 const environment=createDestructibleEnvironment({T,C,scene,world,lots,onContact:(entry,body,speed,impactBody)=>contracts?.contact(entry,body,speed,impactBody),onExplode:(point,strength)=>{barrelEffects.show(point);traffic.blast(point,strength);crowd.blast(point,strength);terrain.blast(point,strength);burst(point,18);crashSound(32);}}),terrain=createDestructibleTerrain({T,C,scene,world,ground});
+const effects=createDrivingEffects(T,scene),beacon=createRouteBeacon(T,scene);
+const navigation=createRouteDisplay($('liveMap'),$('radar'),$('map'));
+let radarTarget=null;
 let gateProgress=0;let duel=null,duelUI=null,resumeAfterDuelPanel=false,duelLevel=null,duelCharacter='mango';try{duelCharacter=characterById(progressStorage.getItem('parkside-duel-character-v1')).id;}catch{}
 let runScore=0;
-const scoring=createRunScoring();
+const scoring=createRunScoring(progressStorage);
 const tossHoop=createTossHoop({T,world,onScore:award=>{const before=scoring.snapshot(time).pending;scoring.bonus(award.points);runScore=scoring.snapshot(time).pending;streetLife.economy.earn(award.cash);notify((award.long?'LONG SHOT!':'BASKET!')+' +'+(runScore-before)+' pts · +$'+award.cash,2.5);}});
 let levelMode='training';
 const modeFor=i=>i===LOTS.length?'free':i>=ORIGINAL_LOT_COUNT?'real':'training';
@@ -85,25 +91,109 @@ let saves=[];try{saves=JSON.parse(progressStorage.getItem('parkside-chaos-saves-
 function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
 const clubArrival=new window.URLSearchParams(location.search).get('from')==='after-hours';
 const baseComplete=()=>completedThrough(saves,8),goldUnlocked=()=>completedThrough(saves,ORIGINAL_LOT_COUNT),unlocked=i=>i===LOTS.length?(goldUnlocked()||clubArrival):isLotUnlocked(i,saves),isSecret=()=>levelIndex===LOTS.length;
-let completionNext=null,goalFocus='park',destructionClock=0;
-const levelDestruction=createLevelDestruction({onAward:(kind,points)=>{scoring.bonus(points);streetLife.economy.earn(kind==='building'?30:kind==='car'?12:3);},onMedal:p=>{
+let completionNext=null,goalFocus='park',destructionClock=0,rush=null,rushCar='';
+function setRush(active){
+ rush=active?createWreckRush():null;
+ rushCar=active?spec.id:'';
+ $('rushPanel').hidden=!rush;
+ $('finish').classList.toggle('rush-result',!!rush);
+ if(rush)goalFocus='destroy';
+ $('nextLot').hidden=false;
+ $('recover').hidden=!!rush;
+ $('restart').textContent=rush?'Restart rush':'Restart lot';
+}
+function updateDestruction(){
+ const progress=levelDestruction.update();
+ if(!rush)return;
+ const award=rush.takeAward();
+ if(award){
+  const stats=rush.status(time);
+  cue(260+stats.multiplier*115);
+  hitFeedback.show(Math.round(award*spec.scoreMultiplier),scoring.snapshot(time).pending,stats.chain,stats.multiplier);
+ }
+ if(progress.complete||time>=RUSH_SECONDS-1e-7)finishRush(progress);
+}
+function finishRush(progress){
+ const stats=rush.status(time);
+ const elapsed=Math.min(RUSH_SECONDS,time);
+ const result=scoring.bank({parked:true,endless:true,elapsed,lot:levelIndex+':rush',vehicle:rushCar});
+ runScore=result.total;
+ state='ended';clearInput();document.body.classList.remove('playing');
+ for(const id of ['touch','cameraTools','parkerGoals','rushPanel','pausePanel','streetControls','footControls','perspectiveButton','crosshair'])$(id).hidden=true;
+ $('finish').hidden=false;
+ $('finishAward').innerHTML=progress.medal?medalBadge('Destruction',progress.medal):'';
+ $('finishTag').textContent='WRECK RUSH / '+lot().name.toUpperCase();
+ $('finishTitle').textContent=progress.complete?'Lot cleared.':result.newBest&&result.total?'New rush record!':'Time’s up.';
+ $('resultDistance').parentElement.querySelector('small').textContent='TARGETS';
+ $('resultDistance').textContent=progress.destroyed;
+ $('resultParts').parentElement.querySelector('small').textContent='BEST CHAIN';
+ $('resultParts').textContent=stats.best;
+ $('resultTime').textContent=Math.round(elapsed);
+ renderScoreResults('finishScoring',result);
+ $('best').textContent=progress.percent+'% destroyed · Break targets within 4 seconds to build a ×3 chain.';
+ const next=levelIndex+1;
+ completionNext=next<LOTS.length&&modeFor(next)===modeFor(levelIndex)&&unlocked(next)?next:null;
+ $('nextLot').textContent='Next rush →';
+ $('nextLot').hidden=completionNext===null;
+ renderLots();renderGarage();
+}
+const levelDestruction=createLevelDestruction({onAward:(kind,points)=>{scoring.bonus(rush?rush.award(points,time):points);streetLife.economy.earn(kind==='building'?30:kind==='car'?12:3);},onMedal:p=>{
  const previous=saves[levelIndex]||{},old=previous.destruction||0;
  if(p.medal>old){saves[levelIndex]={...previous,destruction:p.medal,destructionBest:Math.max(previous.destructionBest||0,p.earned)};try{progressStorage.setItem('parkside-chaos-saves-v1',JSON.stringify(saves));}catch{}streetLife.economy.earn((p.medal-old)*75);notify(MEDAL_NAMES[p.medal].toUpperCase()+' DESTRUCTION MEDAL · +$'+((p.medal-old)*75),3);renderLots();renderGarage();}
 }});
 function resetLevelDestruction(){destructionClock=0;if(!isSecret())levelDestruction.reset({entries:lots.breakables.filter(e=>e.level===levelIndex),cars:traffic.active});}
-function setGoalFocus(next){goalFocus=next==='destroy'?'destroy':'park';parkingHold=0;paintParkerGoal();}
+function setGoalFocus(next){
+ if(rush)return;
+ goalFocus=next==='destroy'?'destroy':'park';
+ notify('',0);
+ parkingHold=0;
+ if(state==='running'||state==='paused'){hud();streetLife.ui();}
+ paintParkerGoal();
+}
 function paintParkerGoal(){
  const strip=$('parkerGoals');if(!strip)return;strip.hidden=isSecret()||!['running','paused'].includes(state)||!!duel?.info().ready;
- if(strip.hidden)return;const p=levelDestruction.getInfo();
+ if(strip.hidden)return;
+ if(rush){
+  strip.hidden=true;
+  const stats=rush.status(time),left=Math.ceil(stats.left);
+  $('rushClock').textContent='0:'+String(left).padStart(2,'0');
+  if(left===60)$('rushClock').textContent='1:00';
+  $('rushClock').classList.toggle('last-seconds',left<=10);
+  $('rushChain').textContent=stats.chain?stats.chain+(stats.chain===1?' hit · ×':' hits · ×')+stats.multiplier:'Chain hits in 4 s';
+  $('rushBar').style.width=((stats.chain?stats.remaining/4:stats.left/RUSH_SECONDS)*100)+'%';
+  if(streetLife.mode==='vehicle'){
+   $('objectiveLabel').textContent='WRECK RUSH';
+   $('parkingHelp').textContent=scoring.snapshot(time).pending.toLocaleString()+' pts';
+   const destroyed=levelDestruction.getInfo().destroyed;
+   $('objectiveHint').textContent=destroyed?destroyed+' target'+(destroyed===1?'':'s')+' down':'Armored · Ram targets';
+   if(radarTarget)updateObjectiveDirection(radarTarget);
+  }
+  return;
+ }
+ const p=levelDestruction.getInfo();
  $('goalPark').setAttribute('aria-pressed',String(goalFocus==='park'));$('goalDestroy').setAttribute('aria-pressed',String(goalFocus==='destroy'));
  $('destroyProgress').textContent=p.name==='None'?p.percent+'% · Bronze at 25%':p.name+' · '+p.percent+'%'+(p.medal<3?' · '+MEDAL_NAMES[p.medal+1]+' at '+p.nextPercent+'%':'');
  $('destroyBar').style.width=p.percent+'%';$('bankDestruction').hidden=goalFocus!=='destroy';$('bankDestruction').disabled=p.medal<1;
- if(goalFocus==='destroy'){$('objectiveLabel').textContent='DESTRUCTION MEDAL';$('parkingHelp').textContent=p.medal?MEDAL_NAMES[p.medal]+' earned · keep wrecking':'Wreck the lot';$('objectiveHint').textContent=p.medal===3?'Gold earned. Bank your run or flatten the rest.':'Break buildings, cars and props. Baskets are optional.';$('objectiveDistance').textContent=p.percent+'%';$('objectiveArrow').textContent='D';$('objectiveArrow').style.transform='none';}
- else $('objectiveArrow').textContent='↑';
+ if(streetLife.mode==='foot')return;
+ if(goalFocus==='destroy'){
+  const names={car:'Parked car',building:'Building',barrel:'Barrel',prop:'Prop'};
+  $('objectiveLabel').textContent=p.complete?'LOT CLEARED':(p.targets-p.destroyed)+' TARGETS LEFT';
+  $('parkingHelp').textContent=radarTarget?names[radarTarget.kind]:p.complete?'100% destroyed':'Wreck the lot';
+  $('objectiveHint').textContent=p.medal===3?'Bank your gold medal':'Break cars, structures and props';
+  if(radarTarget)updateObjectiveDirection(radarTarget);
+  else{$('objectiveDistance').textContent='';$('objectiveArrow').textContent='✓';$('objectiveArrow').style.transform='';}
+ }
 }
 
 const lot=()=>isSecret()?SECRET_LEVEL:LOTS[levelIndex],view=()=>lots.views[levelIndex];
-function parkingTarget(){const targets=[lot().target,...(lot().alternateTargets||[])];return targets.reduce((a,b)=>Math.hypot(chassis.position.x-view().ox-b.x,chassis.position.z-b.z)<Math.hypot(chassis.position.x-view().ox-a.x,chassis.position.z-a.z)?b:a);}
+function parkingTarget(){
+ const level=lot();
+ if(!level.alternateTargets)return level.target;
+ const x=chassis.position.x-view().ox,z=chassis.position.z;
+ let nearest=level.target;
+ for(const b of level.alternateTargets)if((x-b.x)**2+(z-b.z)**2<(x-nearest.x)**2+(z-nearest.z)**2)nearest=b;
+ return nearest;
+}
 const garage=VEHICLES.map(config=>sizeChallengeVehicle(T,config.id==='roadster'?buildRoadster(T):buildDetailedVehicle(T,config),config));
 let savedVehicle='';try{savedVehicle=progressStorage.getItem('parkside-chaos-car')||'';}catch{}
 let vehicleIndex=Math.max(0,VEHICLES.findIndex(v=>v.id===savedVehicle.replace(/-gold$/,''))),goldenMode=goldUnlocked()&&savedVehicle.endsWith('-gold');
@@ -155,11 +245,11 @@ function burst(point,strength){for(let i=0;i<Math.min(18,5+strength);i++){let p=
 
 // Defer all body mutations until after the physics solver finishes its step.
 chassis.addEventListener('collide',event=>{if(state!=='running'||streetLife?.mode==='foot'||physicsTime-lastImpact<.7)return;const impact=Math.abs(event.contact.getImpactVelocityAlongNormal());if(impact<.8||event.body.collisionFilterGroup===2)return;const kind=event.body.userData?.kind;if(kind==='pedestrian'||kind==='ramp')return;if(event.body===ground&&impact<8)return;const cp=event.contact.bi===chassis?event.contact.ri:event.contact.rj;const point=new T.Vector3(chassis.position.x+cp.x,chassis.position.y+cp.y,chassis.position.z+cp.z);if(!pendingHit||impact>pendingHit.impact)pendingHit={impact,kind:event.body===ground?'ground':kind,point,velocity:new T.Vector3().copy(chassis.velocity)};});
-function goldenImpact(hit){lastImpact=physicsTime;health=100;parkingHold=0;if(hit.kind==='ground')return;dentCarPanels(hit);if(hit.impact<8){burst(hit.point,Math.min(8,hit.impact));crashSound(hit.impact);return;}if(spec.monster){burst(hit.point,Math.min(12,hit.impact));crashSound(Math.min(18,hit.impact));return;}const strength=clamp(hit.impact/8,.8,1.8);environment.blast(hit.point,strength);traffic.blast(hit.point,strength);burst(hit.point,Math.min(12,hit.impact));crashSound(Math.min(10,hit.impact));}
+function goldenImpact(hit){lastImpact=physicsTime;health=100;parkingHold=0;if(hit.kind==='ground')return;dentCarPanels(hit);if(hit.impact<(rush?5:8)){burst(hit.point,Math.min(8,hit.impact));crashSound(hit.impact);return;}if(spec.monster){burst(hit.point,Math.min(12,hit.impact));crashSound(Math.min(18,hit.impact));return;}const strength=clamp(hit.impact/8,.8,1.8);environment.blast(hit.point,strength);traffic.blast(hit.point,strength);burst(hit.point,Math.min(12,hit.impact));crashSound(Math.min(10,hit.impact));}
 // Cumulative panel crushing uses the car's existing assemblies: no extra draw calls.
  // The original home transforms are restored exactly on recovery and replay restart.
 const panelDamage=createPanelDamage(T);function dentCarPanels(hit){panelDamage.dent(hit,car,syncCar);}
- function handleHit(hit){if(spec.golden){goldenImpact(hit);return;}lastImpact=physicsTime;bumps++;parkingHold=0;
+ function handleHit(hit){if(spec.golden||rush){goldenImpact(hit);return;}lastImpact=physicsTime;bumps++;parkingHold=0;
   const damage=clamp((hit.impact-2.7)*(hit.kind==='hay'?1.1:1.8)/(spec.armorMultiplier||1),1,60);
   health=Math.max(0,health-damage);
   if((hit.kind!=='ground'&&hit.impact>=16*(spec.armorMultiplier||1))||health<=17){beginWreck(hit);return;}
@@ -169,15 +259,15 @@ const panelDamage=createPanelDamage(T);function dentCarPanels(hit){panelDamage.d
   if(hit.kind!=='ground'&&hit.impact>4.5&&candidates.length)detach(candidates[0],1+hit.impact*.35);
   notify(hit.kind==='ground'?'Hard landing':hit.impact>4.5&&candidates.length?'Bodywork damaged · pieces lost':hit.impact>=1.4?'Bodywork dented':'Small bump',1.3);
  }
-function beginWreck(hit){if(spec.golden){goldenImpact(hit);return;}if(state==='wreck'||state==='replay'||state==='wreckReview')return;syncCar();duel?.wreck({vehicleId:spec.id,p:[car.root.position.x-view().ox,car.root.position.y,car.root.position.z],q:car.root.quaternion.toArray(),strength:Math.min(30,Math.max(8,hit.impact))});if(spec.id==='maybach'||vehicleKey(car)==='maybach'||(spec.name||'').includes('Maybach'))maybachDummy.launch(new T.Vector3().copy(chassis.position),new T.Vector3().copy(chassis.velocity),new T.Vector3(0,0,-1).applyQuaternion(chassis.quaternion));director.record(physicsTime,true);const forward=hit.velocity.clone();forward.y=0;if(forward.length()<1)forward.set(0,0,-1).applyQuaternion(car.root.quaternion);forward.normalize();director.mark({point:hit.point,forward,speed:Math.max(hit.impact,hit.velocity.length())},physicsTime);scoring.bank({parked:false,lot:levelIndex,vehicle:spec.id});state='wreck';const blastStrength=Math.max(.8,hit.impact/16);traffic.blast(hit.point,blastStrength);environment.blast(hit.point,blastStrength);terrain.blast(hit.point,blastStrength);wreckTime=0;clearInput();health=0;const kick=clamp(hit.impact*.42,6,13);for(const part of car.assemblies)detach(part,kick,true);chassis.collisionResponse=false;chassis.collisionFilterMask=0;document.body.classList.add('cinematic');$('replayHUD').hidden=false;$('replayTitle').textContent='WRECKED';$('replayAngle').textContent='REPLAY INCOMING';$('replayProgress').style.width='0%';$('impactStats').textContent=Math.round(Math.max(hit.impact,hit.velocity.length())*2.237)+' MPH / '+car.assemblies.length+' PARTS SCATTERED';$('skipReplay').textContent='Skip →';flash=.85;crashSound(35);}
+function beginWreck(hit){if(spec.golden||rush){goldenImpact(hit);return;}if(state==='wreck'||state==='replay'||state==='wreckReview')return;syncCar();duel?.wreck({vehicleId:spec.id,p:[car.root.position.x-view().ox,car.root.position.y,car.root.position.z],q:car.root.quaternion.toArray(),strength:Math.min(30,Math.max(8,hit.impact))});if(spec.id==='maybach'||vehicleKey(car)==='maybach'||(spec.name||'').includes('Maybach'))maybachDummy.launch(new T.Vector3().copy(chassis.position),new T.Vector3().copy(chassis.velocity),new T.Vector3(0,0,-1).applyQuaternion(chassis.quaternion));director.record(physicsTime,true);const forward=hit.velocity.clone();forward.y=0;if(forward.length()<1)forward.set(0,0,-1).applyQuaternion(car.root.quaternion);forward.normalize();director.mark({point:hit.point,forward,speed:Math.max(hit.impact,hit.velocity.length())},physicsTime);scoring.bank({parked:false,lot:levelIndex,vehicle:spec.id});state='wreck';const blastStrength=Math.max(.8,hit.impact/16);traffic.blast(hit.point,blastStrength);environment.blast(hit.point,blastStrength);terrain.blast(hit.point,blastStrength);wreckTime=0;clearInput();health=0;const kick=clamp(hit.impact*.42,6,13);for(const part of car.assemblies)detach(part,kick,true);chassis.collisionResponse=false;chassis.collisionFilterMask=0;document.body.classList.add('cinematic');$('replayHUD').hidden=false;$('replayTitle').textContent='WRECKED';$('replayAngle').textContent='REPLAY INCOMING';$('replayProgress').style.width='0%';$('impactStats').textContent=Math.round(Math.max(hit.impact,hit.velocity.length())*2.237)+' MPH / '+car.assemblies.length+' PARTS SCATTERED';$('skipReplay').textContent='Skip →';flash=.85;crashSound(35);}
 function explode(){if(state!=='running')return;beginWreck({impact:25,point:new T.Vector3().copy(chassis.position),velocity:new T.Vector3().copy(chassis.velocity)});}
 function startReplay(){state='replay';clearInput();$('wreckPanel').hidden=true;$('replayHUD').hidden=false;$('replayTitle').textContent='INSTANT REPLAY';$('skipReplay').textContent='Skip replay →';document.body.classList.add('cinematic');if(!director.begin())showWreck();}
 function showWreck(){state='wreckReview';$('replayHUD').hidden=true;$('wreckPanel').hidden=false;const info=director.getImpact();$('wreckSpeed').textContent=Math.round((info?.speed||0)*2.237);$('wreckParts').textContent=car.assemblies.filter(p=>!p.userData.attached).length;$('wreckPenalty').textContent='25% of earned points banked';renderScoreResults('wreckScoring',scoring.snapshot(time).result);}
 function continueWreck(){start();}
 $('skipReplay').onclick=()=>{director.stop();showWreck();};$('continueWreck').onclick=continueWreck;$('watchAgain').onclick=startReplay;
-function recover(initial=false){tossHoop.reset();maybachDummy.reset();streetLife?.reset();const preserveScore=spec.golden&&!initial;gateProgress=0;const resetWorld=initial||!isSecret();if(resetWorld){environment.reset(levelIndex);terrain.reset(view().ox,lot().style);barrelEffects.clear();}if(initial){contracts?.reset();for(const item of view().rideables||[]){item.body.position.copy(item.homePosition);item.body.quaternion.copy(item.homeQuaternion);item.body.aabbNeedsUpdate=true;item.mesh.position.copy(item.homePosition);item.mesh.position.y=0;item.mesh.quaternion.copy(item.homeQuaternion);}objective?.reset();objectiveClock=0;}if(!preserveScore){scoring.reset(spec.scoreMultiplier);runScore=0;}failures.reset(spec.id==='e250');hitFeedback.clear();if(initial)crowd.reset(levelIndex,view().ox,isSecret()?{count:160,routes:secretView.routes}:{});pendingHit=null;director.reset();restore();if(resetWorld)traffic.reset(levelIndex);resetLevelDestruction();if(isSecret()&&!trafficLOD)trafficLOD=createTrafficLOD(T,secretView);if(!isSecret()){if(!view().trafficLOD)view().trafficLOD=createTrafficLOD(T,{...view(),parked:traffic.active},lot().realWorld?28:34);hospitalLOD=view().trafficLOD;}const [x,z,yaw]=lot().spawn;chassis.position.set(view().ox+x,Math.max(1.05,spec.offset+.2),z);chassis.quaternion.setFromEuler(0,yaw,0);chassis.velocity.setZero();chassis.angularVelocity.setZero();chassis.force.setZero();chassis.torque.setZero();chassis.aabbNeedsUpdate=true;chassis.wakeUp();for(let i=0;i<vehicle.wheelInfos.length;i++){const w=vehicle.wheelInfos[i];w.rotation=0;w.deltaRotation=0;w.suspensionLength=spec.suspension||.29;vehicle.applyEngineForce(0,i);vehicle.setBrake(0,i);}steer=0;wheelAngle=0;parkingHold=0;lastDirection=0;reverseTravel=0;selectedGear=1;lastImpact=physicsTime+.4;camInit=false;orbitMode='follow';paintCamera();orbitPitch=.52;orbitDistance=spec.semi?24:spec.monster?18:13;clearInput();if(!initial){if(spec.golden)notify('Golden recovery · no penalty',1.2);else{bumps++;penalty+=10;notify('Unbanked points lost · reset +10s');}}resetVehicleMotion();if(initial&&isSecret()){cityShells?.update();trafficLOD?.update(chassis.position.x-view().ox,chassis.position.z);destructionLoop.reset();secretView.detail.update(0,chassis.position.x-view().ox,chassis.position.z,true);}}
+function recover(initial=false){if(rush&&!initial){start();return;}effects.reset();navigation.reset();radarTarget=null;parkingState=null;tossHoop.reset();maybachDummy.reset();streetLife?.reset();const preserveScore=spec.golden&&!initial;gateProgress=0;const resetWorld=initial||!isSecret();if(resetWorld){environment.reset(levelIndex);terrain.reset(view().ox,lot().style);barrelEffects.clear();}if(initial){contracts?.reset();for(const item of view().rideables||[]){item.body.position.copy(item.homePosition);item.body.quaternion.copy(item.homeQuaternion);item.body.aabbNeedsUpdate=true;item.mesh.position.copy(item.homePosition);item.mesh.position.y=0;item.mesh.quaternion.copy(item.homeQuaternion);}objective?.reset();objectiveClock=0;}if(!preserveScore){scoring.reset(spec.scoreMultiplier);runScore=0;}failures.reset(spec.id==='e250');hitFeedback.clear();if(initial)crowd.reset(levelIndex,view().ox,isSecret()?{count:160,routes:secretView.routes}:{});pendingHit=null;director.reset();restore();if(resetWorld)traffic.reset(levelIndex);resetLevelDestruction();if(isSecret()&&!trafficLOD)trafficLOD=createTrafficLOD(T,secretView);if(!isSecret()){if(!view().trafficLOD)view().trafficLOD=createTrafficLOD(T,{...view(),parked:traffic.active},lot().realWorld?28:34);hospitalLOD=view().trafficLOD;}const [x,z,yaw]=lot().spawn;chassis.position.set(view().ox+x,Math.max(1.05,spec.offset+.2),z);chassis.quaternion.setFromEuler(0,yaw,0);chassis.velocity.setZero();chassis.angularVelocity.setZero();chassis.force.setZero();chassis.torque.setZero();chassis.aabbNeedsUpdate=true;chassis.wakeUp();for(let i=0;i<vehicle.wheelInfos.length;i++){const w=vehicle.wheelInfos[i];w.rotation=0;w.deltaRotation=0;w.suspensionLength=spec.suspension||.29;vehicle.applyEngineForce(0,i);vehicle.setBrake(0,i);}steer=0;wheelAngle=0;parkingHold=0;lastDirection=0;reverseTravel=0;selectedGear=1;lastImpact=physicsTime+.4;camInit=false;orbitMode='follow';paintCamera();orbitPitch=.52;orbitDistance=spec.semi?24:spec.monster?18:13;clearInput();if(!initial){if(spec.golden)notify('Golden recovery · no penalty',1.2);else{bumps++;penalty+=10;notify('Unbanked points lost · reset +10s');}}resetVehicleMotion();if(initial&&isSecret()){cityShells?.update();trafficLOD?.update(chassis.position.x-view().ox,chassis.position.z);destructionLoop.reset();secretView.detail.update(0,chassis.position.x-view().ox,chassis.position.z,true);}}
 function useLevelVehicle(){releaseBorrowed();director.reset();restore();car.root.visible=false;car=(isSecret()&&!menuVehicleChosen)||selectedMonster?monsterItem():goldenMode?goldenItem(vehicleIndex):garage[vehicleIndex];spec=car.config;car.root.visible=true;configureVehicle();}
-function loadLevel(i,{multiplayer=false}={}){i=clamp(i,0,LOTS.length);if(duel?.info().ready&&!multiplayer&&i!==duel.info().level)return false;if(!unlocked(i)&&!multiplayer)return false;if(i===LOTS.length){ensureSecretCity();if(!menuVehicleChosen)goldenMode=true;}streetLife?.reset();levelIndex=i;goalFocus='park';levelMode=modeFor(i);useLevelVehicle();document.body.classList.toggle('secret-level',isSecret());lots.show(levelIndex);boundary.show(view(),isSecret());tossHoop.show(view(),isSecret());paintLotLighting();recover(true);renderGarage();renderLots();return true;}
+function loadLevel(i,{multiplayer=false}={}){i=clamp(i,0,LOTS.length);if(duel?.info().ready&&!multiplayer&&i!==duel.info().level)return false;if(!unlocked(i)&&!multiplayer)return false;if(i===LOTS.length){ensureSecretCity();if(!menuVehicleChosen)goldenMode=true;}setRush(false);streetLife?.reset();levelIndex=i;goalFocus='park';levelMode=modeFor(i);useLevelVehicle();document.body.classList.toggle('secret-level',isSecret());lots.show(levelIndex);boundary.show(view(),isSecret());tossHoop.show(view(),isSecret());paintLotLighting();recover(true);renderGarage();renderLots();return true;}
 function paintLotLighting(){
  const dusk=lot().style==='churchStreet',horizon=dusk?0x5a749b:lot().theme;
  document.body.classList.toggle('church-street',dusk);
@@ -195,12 +285,15 @@ function paintLotLighting(){
  camera.far=isSecret()?900:520;
 }
 function ensureSecretCity(){if(secretView)return;secretView=buildSecretCity({T,C,scene,lots,groundMat,rampMat});environment.register(lots.breakables.filter(e=>e.level===LOTS.length));objective=createDestructionObjective({view:secretView,crowd,onClear:t=>{destructionLoop?.clear(t);if(t.kind!=='person')streetLife?.economy.earn(t.kind==='building'?15:4);}});destructionLoop=createDestructionLoop({view:secretView,objective,environment,traffic,scoring,protectedPositions:()=>[...(borrowed?[borrowed.position]:[]),...(contracts?.protectedPositions()||[])],onAward:(points,chain,mult)=>{if(chain===1||chain%3===0)hitFeedback.show(points,scoring.snapshot(time).pending,chain,mult);},onJob:job=>{streetLife?.economy.earn(75);notify('Job '+job.number+' complete · $75 cash · '+job.banked.toLocaleString()+' banked'+(job.quick?' · quick bonus':''),2);}});contracts=createDemolitionContracts({T,view:secretView,economy:streetLife.economy,notify});cityShells=createCityShells(T,secretView);traffic.reset(LOTS.length);trafficLOD=createTrafficLOD(T,secretView);}
-function start(){if(!unlocked(levelIndex)&&!duel?.info().ready)return;maybachDummy.reset();if(isSecret()&&['running','paused'].includes(state))destructionLoop.save(spec.id,time);document.body.append(document.querySelector('.top'));if(isSecret()&&!spec.monster)useLevelVehicle();document.body.classList.add('playing');director.reset();document.body.classList.remove('cinematic');$('replayHUD').hidden=true;$('wreckPanel').hidden=true;time=0;runScore=0;totalLost=0;penalty=0;bumps=0;deadTime=0;recover(true);state='running';$('intro').hidden=true;$('finish').hidden=true;$('pausePanel').hidden=true;$('hud').hidden=false;$('touch').hidden=false;$('cameraTools').hidden=false;$('explodeButton').hidden=true;notify(spec.noBrakes?'No brakes · opposite gear + gas slows you down':spec.id==='nova'?'1,200 HP · use a light throttle':'',spec.noBrakes||spec.id==='nova'?3:0);hud();resumeAudio();}
+function start(){if(!unlocked(levelIndex)&&!duel?.info().ready)return;maybachDummy.reset();if(isSecret()&&['running','paused'].includes(state))destructionLoop.save(spec.id,time);document.body.append(document.querySelector('.top'));if(isSecret()&&!spec.monster)useLevelVehicle();document.body.classList.add('playing');director.reset();document.body.classList.remove('cinematic');$('replayHUD').hidden=true;$('wreckPanel').hidden=true;time=0;runScore=0;totalLost=0;penalty=0;bumps=0;deadTime=0;recover(true);
+ if(rush)setRush(true);
+ else if(!isSecret()&&!duel?.info().ready&&!bayFits(spec,lot().target))goalFocus='destroy';
+ state='running';$('intro').hidden=true;$('finish').hidden=true;$('pausePanel').hidden=true;$('hud').hidden=false;$('touch').hidden=false;$('cameraTools').hidden=false;$('explodeButton').hidden=true;notify(spec.noBrakes?'No brakes · opposite gear + gas slows you down':spec.id==='nova'?'1,200 HP · use a light throttle':'',spec.noBrakes||spec.id==='nova'?3:0);hud();paintParkerGoal();resumeAudio();}
 function finish(){
  if(duel?.info().ready)return;
  if(isSecret()){finishDestruction();return;}
  $('resultDistance').parentElement.querySelector('small').textContent='RATING';$('resultParts').parentElement.querySelector('small').textContent='BUMPS';
- const previouslyOpen=LOTS.filter((_,i)=>unlocked(i)).length,wasGoldUnlocked=goldUnlocked();
+ const previouslyOpen=LOTS.slice(0,ORIGINAL_LOT_COUNT).filter((_,i)=>unlocked(i)).length,wasGoldUnlocked=goldUnlocked();
  document.body.classList.remove('playing');state='ended';clearInput();$('touch').hidden=true;$('cameraTools').hidden=true;$('finish').hidden=false;$('parkerGoals').hidden=true;
  const elapsed=time+penalty,stars=spec.golden?3:bumps===0&&elapsed<=lot().par?3:bumps<=2?2:1,previous=saves[levelIndex];
  const result=scoring.bank({parked:true,stars,elapsed,par:lot().par,failures:failures.snapshot().count,lot:levelIndex,vehicle:spec.id});runScore=result.total;renderScoreResults('finishScoring',result);
@@ -210,7 +303,7 @@ function finish(){
  $('finishAward').innerHTML=medalBadge('Parking',stars);$('finishTag').textContent='BAY '+lot().code+' / PARKED';$('finishTitle').textContent=stars===3?'Perfect parking.':'Nicely parked.';
  $('resultDistance').textContent='★'.repeat(stars)+'☆'.repeat(3-stars);$('resultTime').textContent=Math.round(elapsed);$('resultParts').textContent=bumps;
  $('best').textContent=stars===3?'Clean, accurate and on time.':'For three stars: no bumps, within '+lot().par+' seconds.';
- const nowOpen=LOTS.filter((_,i)=>unlocked(i)).length,newChapter=nowOpen>previouslyOpen;
+ const nowOpen=LOTS.slice(0,ORIGINAL_LOT_COUNT).filter((_,i)=>unlocked(i)).length,newChapter=nowOpen>previouslyOpen;
  completionNext=newChapter?previouslyOpen:nextLotIndex(levelIndex,saves);if(completionNext!==null&&modeFor(completionNext)!==modeFor(levelIndex))completionNext=null;
  if(newChapter){$('finishTag').textContent='LOTS '+(previouslyOpen+1)+'–'+nowOpen+' UNLOCKED';$('best').textContent='Eight new parking challenges are open.';}
  else if(!wasGoldUnlocked&&goldUnlocked()){$('finishTag').textContent='GOLD FLEET UNLOCKED';$('finishTitle').textContent='Go for gold.';$('best').textContent='Golden fleet and Golden Grounds unlocked.';}
@@ -221,6 +314,7 @@ function finish(){
 function finishDestruction(){if(!isSecret()){finishLevelDestruction();return;}if(!['running','paused'].includes(state)||!isSecret())return;$('pausePanel').hidden=true;state='ended';document.body.classList.remove('playing');clearInput();$('touch').hidden=true;$('cameraTools').hidden=true;$('finish').hidden=false;const progress=destructionLoop.getInfo();destructionLoop.save(spec.id,time);const result=scoring.bank({parked:true,endless:true,stars:3,elapsed:time,lot:LOTS.length,vehicle:spec.id});runScore=result.total;renderScoreResults('finishScoring',result);secretClear={time:Math.round(time),score:result.total,vehicle:spec.id};try{progressStorage.setItem('parkside-streets-secret-clear-v1',JSON.stringify(secretClear));}catch{}$('finishAward').replaceChildren();$('finishTag').textContent='GOLDEN GROUNDS / RUN BANKED';$('finishTitle').textContent='Demolition payday.';$('resultDistance').textContent=progress.jobs;$('resultDistance').parentElement.querySelector('small').textContent='JOBS';$('resultTime').textContent=Math.round(time);$('resultParts').textContent=progress.total;$('resultParts').parentElement.querySelector('small').textContent='TARGETS';$('best').textContent='Best chain: '+progress.record.chain+' · Destroyed: '+progress.total+' · Restart for another run.';completionNext=null;$('nextLot').textContent='Back to garage →';renderLots();}
 
 function finishLevelDestruction(){
+ if(rush)return;
  if(!['running','paused'].includes(state)||duel?.info().ready)return;
  const p=levelDestruction.update();if(!p.medal){notify('Reach 25% destruction for bronze, then bank your run.',2);return;}
  const result=scoring.bank({parked:true,endless:true,elapsed:time,lot:levelIndex+':destroy',vehicle:spec.id});runScore=result.total;
@@ -233,7 +327,7 @@ function finishLevelDestruction(){
  completionNext=nextLotIndex(levelIndex,saves);if(completionNext!==null&&modeFor(completionNext)!==modeFor(levelIndex))completionNext=null;$('nextLot').textContent=completionNext===null?'Choose a lot':'Next lot →';renderLots();renderGarage();
 }
 
-function renderScoreResults(id,result){if(!result)return;const el=$(id);el.replaceChildren();const title=document.createElement('b');title.className='score-result-title';title.textContent=spec.name+' · '+(result.destructionComplete?'City cleared':result.parked?'Score banked':'Wreck · 25% retained');el.append(title);for(const [label,value] of [[result.destructionComplete?'Clear bonus':'Parking',result.parkingPoints],['Destruction',result.destructionPoints],['Pedestrians',result.pedestrianPoints],['Limped Home',result.failurePoints],['Vehicle multiplier','×'+spec.scoreMultiplier+' included'],['Earned',result.total],['BANKED',result.banked]]){if((label==='Limped Home'||label==='Destruction')&&!value)continue;const row=document.createElement('div');row.className='score-result-row'+(label==='BANKED'?' total':'');const a=document.createElement('span'),b=document.createElement('b');a.textContent=label;b.textContent=typeof value==='number'?value.toLocaleString():value;row.append(a,b);el.append(row);}const best=document.createElement('small');best.textContent=(result.newBest?'NEW BEST · ':'BEST · ')+result.best.toLocaleString()+'  /  BANK '+result.bank.toLocaleString();el.append(best);}
+function renderScoreResults(id,result){if(!result)return;const el=$(id);el.replaceChildren();const title=document.createElement('b');title.className='score-result-title';title.textContent=spec.name+' · '+(result.destructionComplete?'City cleared':result.parked?'Score banked':'Wreck · 25% retained');el.append(title);for(const [label,value] of [[result.destructionComplete?'Clear bonus':'Parking',result.parkingPoints],['Destruction',result.destructionPoints],['Pedestrians',result.pedestrianPoints],['Limped Home',result.failurePoints],['Vehicle multiplier','×'+spec.scoreMultiplier+' included'],['Earned',result.total],['BANKED',result.banked]]){if(['Limped Home','Destruction','Parking','Pedestrians'].includes(label)&&!value)continue;const row=document.createElement('div');row.className='score-result-row'+(label==='BANKED'?' total':'');const a=document.createElement('span'),b=document.createElement('b');a.textContent=label;b.textContent=typeof value==='number'?value.toLocaleString():value;row.append(a,b);el.append(row);}const best=document.createElement('small');best.textContent=(result.newBest?'NEW BEST · ':'BEST · ')+result.best.toLocaleString()+'  /  BANK '+result.bank.toLocaleString();el.append(best);}
 function nextLevel(){return state==='ended'?completionNext:nextLotIndex(levelIndex,saves);}
 
 function paintGear(){document.querySelectorAll('[data-gear]').forEach(b=>{const active=Number(b.dataset.gear)===selectedGear;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});}
@@ -272,21 +366,45 @@ function renderLots(){
 
  LOTS.forEach((l,i)=>{
   if(i%8===0){const d=document.createElement('div'),open=unlocked(i),done=saves.slice(i,i+8).filter(s=>s?.stars>=1||s?.destruction>=1).length;d.className='bonus-divider'+(open?' open':'');
-   const title=l.realWorld?'REAL LOCATIONS':['CLASSIC','BONUS','EXPERT'][Math.floor(i/8)];
-   d.innerHTML=l.realWorld?'<b>RED BANK</b>':'<b>'+title+'</b>';groups[modeFor(i)].append(d);}
+   const title=l.realWorld?'MONMOUTH COUNTY':['CLASSIC','BONUS','EXPERT'][Math.floor(i/8)];
+   d.innerHTML='<b>'+title+'</b><small>'+done+' / '+Math.min(8,LOTS.length-i)+' cleared</small>';groups[modeFor(i)].append(d);}
   const locked=!unlocked(i),b=document.createElement('button');b.className='lot-card'+(i===levelIndex?' selected':'')+(locked?' locked':'');b.disabled=locked;
   b.setAttribute('aria-label','Lot '+(i+1)+': '+l.name+(locked?', locked':''));b.setAttribute('aria-pressed',String(i===levelIndex));
-  b.innerHTML='<span class="lot-num">'+String(i+1).padStart(2,'0')+'</span><span><b>'+l.name+'</b><small>'+(locked?'Finish lots 1–'+(Math.floor(i/8)*8):l.kind+(scoring.best(i,spec.id)?' · BEST '+scoring.best(i,spec.id).toLocaleString():''))+'</small></span><em>'+(locked?'🔒':('<span class="lot-medals">'+medalBadge('Park',saves[i]?.stars||0)+medalBadge('Destroy',saves[i]?.destruction||0)+'</span>'))+'</em>';
+  b.innerHTML='<span class="lot-num">'+String(i+1).padStart(2,'0')+'</span><span><b>'+l.name+'</b><small>'+(locked?'Finish lots 1–'+(Math.floor(i/8)*8):(!bayFits(spec,l.target)?'Too large to park':l.kind)+(scoring.best(i,spec.id)?' · BEST '+scoring.best(i,spec.id).toLocaleString():''))+'</small></span><em>'+(locked?'🔒':('<span class="lot-medals">'+medalBadge('Park',saves[i]?.stars||0)+medalBadge('Destroy',saves[i]?.destruction||0)+'</span>'))+'</em>';
   b.onclick=()=>loadLevel(i);groups[modeFor(i)].append(b);
- });const secretButton=document.createElement('button');secretButton.id='secretLot';secretButton.className='lot-card secret-lot'+(isSecret()?' selected':'')+(!goldUnlocked()?' locked':'');secretButton.disabled=!goldUnlocked();secretButton.setAttribute('aria-pressed',String(isSecret()));secretButton.innerHTML='<span class="lot-num">✦</span><span><b>Golden Grounds</b><small>'+(goldUnlocked()?'City · suburbs · harbor · forest':'Earn either medal on all 24 training levels')+'</small></span><em>'+(goldUnlocked()?(secretClear?'ENDLESS':'SECRET'):'🔒')+'</em>';secretButton.onclick=()=>loadLevel(LOTS.length);groups.free.append(secretButton);const canStart=unlocked(levelIndex)&&modeFor(levelIndex)===levelMode;$('start').disabled=!canStart;$('start').textContent=canStart?'Play →':'Earn either medal on all 24 training levels';if($('introGoal'))$('introGoal').textContent=isSecret()?'Finish demolition jobs. Chain hits for ×3 scoring. Jobs bank automatically; cleared districts rebuild when you leave.':'Park or destroy. Earn separate medals. Baskets earn bonus cash.';
+ });const secretButton=document.createElement('button');secretButton.id='secretLot';secretButton.className='lot-card secret-lot'+(isSecret()?' selected':'')+(!goldUnlocked()?' locked':'');secretButton.disabled=!goldUnlocked();secretButton.setAttribute('aria-pressed',String(isSecret()));secretButton.innerHTML='<span class="lot-num">✦</span><span><b>Golden Grounds</b><small>'+(goldUnlocked()?'City · suburbs · harbor · forest':'Earn either medal on all 24 training levels')+'</small></span><em>'+(goldUnlocked()?(secretClear?'ENDLESS':'SECRET'):'🔒')+'</em>';secretButton.onclick=()=>loadLevel(LOTS.length);groups.free.append(secretButton);const canStart=unlocked(levelIndex)&&modeFor(levelIndex)===levelMode;$('start').disabled=!canStart;
+ const fits=isSecret()||bayFits(spec,lot().target);
+ $('start').textContent=!canStart?'Earn a medal on all 24 training lots':!fits?'Destroy →':'Play →';
+ $('rushStart').hidden=!canStart||isSecret();
+ const record=scoring.best(levelIndex+':rush',spec.id);
+ $('rushBest').textContent='60 s · '+(record?'Best '+record.toLocaleString():'Chain hits');
+ const brief=$('lotBrief');
+ brief.classList.toggle('warning',!fits&&canStart);
+ if(!canStart)brief.textContent='Earn a Park or Destroy medal in each training lot to unlock Free Roam.';
+ else if(isSecret())brief.textContent='Free Roam · Complete demolition jobs and explore Golden Grounds.';
+ else if(!fits)brief.textContent=spec.semi?'Trailer too long. Park at Church Street or wreck this lot.':'This vehicle won’t fit the bay. You can still wreck the lot.';
+ else{
+  const best=saves[levelIndex]?.time;
+  brief.textContent=lot().code+'  ·  '+lot().kind+'  ·  Par '+lot().par+' s'+(best?'  ·  Best '+best+' s':'');
+ }
+
 }
-function openMenu(){duel?.leave();duelUI?.hide();if(isSecret()&&['running','paused','ended'].includes(state))destructionLoop.save(spec.id,time);$('intro').querySelector('.panel').prepend(document.querySelector('.top'));const freshGold=state==='ended'&&$('finishTag').textContent==='GOLD FLEET UNLOCKED';document.body.classList.remove('playing');state='menu';clearInput();$('finish').hidden=true;$('pausePanel').hidden=true;$('intro').hidden=false;$('hud').hidden=true;$('touch').hidden=true;$('cameraTools').hidden=true;recover(true);if(freshGold)setGoldenMode(true);renderGarage();renderLots();garageMenu?.show('vehicle');}
-function pause(){streetLife?.closeShop();if(state==='running'||state==='countdown'){pausedFrom=state;state='paused';clearInput();$('pausePanel').hidden=false;$('touch').hidden=true;}else if(state==='paused'){state=pausedFrom;$('pausePanel').hidden=true;$('touch').hidden=false;}}
+function openMenu(){setRush(false);goalFocus='park';duel?.leave();duelUI?.hide();if(isSecret()&&['running','paused','ended'].includes(state))destructionLoop.save(spec.id,time);$('intro').querySelector('.panel').prepend(document.querySelector('.top'));const freshGold=state==='ended'&&$('finishTag').textContent==='GOLD FLEET UNLOCKED';document.body.classList.remove('playing');state='menu';clearInput();$('finish').hidden=true;$('pausePanel').hidden=true;$('intro').hidden=false;$('hud').hidden=true;$('touch').hidden=true;$('cameraTools').hidden=true;recover(true);if(freshGold)setGoldenMode(true);renderGarage();renderLots();garageMenu?.show('vehicle');}
+function pause(){streetLife?.closeShop();if(state==='running'||state==='countdown'){pausedFrom=state;state='paused';clearInput();hud();$('pausePanel').hidden=false;$('touch').hidden=true;}else if(state==='paused'){state=pausedFrom;$('pausePanel').hidden=true;$('touch').hidden=false;}}
 function clearInput(){streetLife?.resetInput();if(typeof cameraPointers!=='undefined')cameraPointers.clear();controller?.suspend();padInput={gas:0,brake:0,steering:0,handbrake:false};wheelPointer=null;wheelAngle=0;paintWheel();for(const k in keys)delete keys[k];for(const k in touch)delete touch[k];document.querySelectorAll('.pressed').forEach(b=>b.classList.remove('pressed'));}
-$('goalPark').onclick=()=>setGoalFocus('park');$('goalDestroy').onclick=()=>setGoalFocus('destroy');$('bankDestruction').onclick=finishLevelDestruction;$('start').onclick=start;$('again').onclick=start;$('restart').onclick=start;$('resume').onclick=pause;$('pauseButton').onclick=pause;$('cameraButton').onclick=()=>setCamera(orbitMode==='follow'?'back':orbitMode==='back'?'top':'follow');$('recover').onclick=()=>{if(state==='paused')pause();if(state==='running')recover()};$('menu').onclick=openMenu;$('pauseMenu').onclick=openMenu;$('nextLot').onclick=()=>{const next=nextLevel();if(next===null)openMenu();else if(loadLevel(next))start();};for(const b of document.querySelectorAll('[data-gear]'))b.onclick=()=>{selectedGear=Number(b.dataset.gear);paintGear();};$('explodeButton').onclick=()=>{pause();explode()};$('endDestruction').onclick=finishDestruction;
-window.addEventListener('keydown',e=>{if(duelUI?.open)return;if(streetLife.shopOpen){if(e.code==='Escape'){e.preventDefault();streetLife.closeShop();}return;}if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();keys[e.code]=true;if(e.repeat)return;if(state==='menu'&&garageMenu){if(garageMenu.step==='vehicle'&&['ArrowLeft','ArrowRight'].includes(e.code)){garageMenu.cycle(e.code==='ArrowLeft'?-1:1);return;}if(e.code==='Enter'&&!['BUTTON','INPUT','SELECT'].includes(document.activeElement?.tagName)){$(garageMenu.defaultButton).click();return;}if(e.code==='Escape'){garageMenu.show('vehicle');return;}}if(e.code==='KeyP'||e.code==='Escape'){if(state==='replay'||state==='wreck'){director.stop();showWreck();}else pause();}if(e.code==='KeyF'&&state==='running')togglePerspective();if(e.code==='KeyC')setCamera(orbitMode==='follow'?'back':orbitMode==='back'?'top':'follow');if(e.code==='KeyX'){if(streetLife.mode==='foot')streetLife.cycleWeapon();else selectedGear*=-1;}if(e.code==='KeyR'&&state==='running')recover();if(e.code==='KeyH'&&state==='running')streetLife.hulk.toggle();if(e.code==='KeyQ'&&state==='running')streetLife.hulk.split();if(e.code==='KeyE'&&state==='running')streetLife.interact();});window.addEventListener('keyup',e=>delete keys[e.code]);
+$('goalPark').onclick=()=>setGoalFocus('park');$('goalDestroy').onclick=()=>setGoalFocus('destroy');$('bankDestruction').onclick=finishLevelDestruction;$('start').onclick=start;$('again').onclick=start;$('restart').onclick=start;$('resume').onclick=pause;$('pauseButton').onclick=pause;$('cameraButton').onclick=()=>setCamera(orbitMode==='follow'?'back':orbitMode==='back'?'top':'follow');$('recover').onclick=()=>{if(state==='paused')pause();if(state==='running')recover()};$('menu').onclick=openMenu;$('pauseMenu').onclick=openMenu;$('nextLot').onclick=()=>{const next=nextLevel(),carryRush=!!rush;if(next===null)openMenu();else if(loadLevel(next)){if(carryRush)setRush(true);start();}};for(const b of document.querySelectorAll('[data-gear]'))b.onclick=()=>{selectedGear=Number(b.dataset.gear);paintGear();};$('explodeButton').onclick=()=>{pause();explode()};$('endDestruction').onclick=finishDestruction;
+window.addEventListener('keydown',e=>{if(duelUI?.open)return;if(streetLife.shopOpen){if(e.code==='Escape'){e.preventDefault();streetLife.closeShop();}return;}if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();keys[e.code]=true;if(e.repeat)return;if(state==='menu'&&garageMenu){if(garageMenu.step==='vehicle'&&['ArrowLeft','ArrowRight'].includes(e.code)){garageMenu.cycle(e.code==='ArrowLeft'?-1:1);return;}if(e.code==='Enter'&&!['BUTTON','INPUT','SELECT'].includes(document.activeElement?.tagName)){$(garageMenu.defaultButton).click();return;}if(e.code==='Escape'){garageMenu.show('vehicle');return;}}if(e.code==='KeyP'||e.code==='Escape'){if(state==='replay'||state==='wreck'){director.stop();showWreck();}else pause();}if(e.code==='KeyM'&&state==='running'&&!$('liveMap').hidden)navigation.toggle();if(e.code==='KeyF'&&state==='running')togglePerspective();if(e.code==='KeyC')setCamera(orbitMode==='follow'?'back':orbitMode==='back'?'top':'follow');if(e.code==='KeyX'){if(streetLife.mode==='foot')streetLife.cycleWeapon();else selectedGear*=-1;}if(e.code==='KeyR'&&state==='running')recover();if(e.code==='KeyH'&&state==='running')streetLife.hulk.toggle();if(e.code==='KeyQ'&&state==='running')streetLife.hulk.split();if(e.code==='KeyE'&&state==='running')streetLife.interact();});window.addEventListener('keyup',e=>delete keys[e.code]);
 for(const b of document.querySelectorAll('[data-input]')){b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touch[b.dataset.input]=true;b.classList.add('pressed');resumeAudio()});const release=()=>{touch[b.dataset.input]=false;b.classList.remove('pressed')};b.addEventListener('pointerup',release);b.addEventListener('pointercancel',release);b.addEventListener('lostpointercapture',release);}
 window.addEventListener('blur',()=>{clearInput();if(state==='running'||state==='countdown')pause()});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInput();if(state==='running'||state==='countdown')pause()}});
+// A short pitched chime confirms a gate or a new destruction chain.
+function cue(hz){
+ if(!sound||!audioCtx)return;
+ const t=audioCtx.currentTime,osc=audioCtx.createOscillator(),amp=audioCtx.createGain();
+ osc.frequency.setValueAtTime(hz,t);osc.frequency.setValueAtTime(hz*1.5,t+.06);
+ amp.gain.setValueAtTime(0,t);amp.gain.linearRampToValueAtTime(.055,t+.012);
+ amp.gain.exponentialRampToValueAtTime(.0001,t+.23);
+ osc.connect(amp).connect(audioCtx.destination);osc.start(t);osc.stop(t+.25);
+}
 let audioCtx,engineOsc,gain,sound=false;function resumeAudio(){if(sound){if(!audioCtx){audioCtx=new(window.AudioContext||window.webkitAudioContext)();engineOsc=audioCtx.createOscillator();engineOsc.type='sawtooth';gain=audioCtx.createGain();gain.gain.value=0;const filter=audioCtx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=480;engineOsc.connect(filter).connect(gain).connect(audioCtx.destination);engineOsc.start();}audioCtx.resume().catch(()=>{});}}
 $('sound').onclick=()=>{sound=!sound;$('sound').classList.toggle('active',sound);$('sound').setAttribute('aria-pressed',String(sound));$('sound').querySelector('span').textContent=sound?'Sound on':'Sound off';resumeAudio();};let lastCrashAudio=-1,crashNoise=null;function crashSound(n){if(!sound||!audioCtx||physicsTime-lastCrashAudio<.08)return;lastCrashAudio=physicsTime;if(!crashNoise){const count=Math.floor(audioCtx.sampleRate*.22);crashNoise=audioCtx.createBuffer(1,count,audioCtx.sampleRate);const data=crashNoise.getChannelData(0);for(let i=0;i<count;i++)data[i]=(Math.random()*2-1)*(1-i/count);}const buffer=crashNoise;const src=audioCtx.createBufferSource(),g=audioCtx.createGain();g.gain.value=Math.min(.35,n*.012);src.buffer=buffer;src.connect(g).connect(audioCtx.destination);src.start();if(n>=30){const bass=audioCtx.createOscillator(),boom=audioCtx.createGain();bass.type='triangle';bass.frequency.setValueAtTime(135,audioCtx.currentTime);bass.frequency.exponentialRampToValueAtTime(28,audioCtx.currentTime+.8);boom.gain.setValueAtTime(.45,audioCtx.currentTime);boom.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+1.1);bass.connect(boom).connect(audioCtx.destination);bass.start();bass.stop(audioCtx.currentTime+1.2);}}
 function physics(dt){
@@ -304,32 +422,75 @@ function physicsStep(dt){const stepX=chassis.position.x-view().ox,stepZ=chassis.
  const webScale=duel?.movementScale()||1;engine*=fault.throttleFactor*webScale;if(active&&webScale<1){const groundSpeed=Math.hypot(chassis.velocity.x,chassis.velocity.z),drag=Math.exp(-(groundSpeed>5.5?4.8:1.65)*dt);chassis.velocity.x*=drag;chassis.velocity.z*=drag;if(groundSpeed>5.5)brake=Math.max(brake,9);}brake*=fault.brakeFactor*(spec.brakeMultiplier||1);
  for(let i=0;i<vehicle.wheelInfos.length;i++){const attached=wheelParts[i].userData.attached;vehicle.applyEngineForce((spec.monster||(spec.bike?i===1:i>=2))&&attached?engine:0,i);vehicle.setBrake(spec.noBrakes?0:(input.handbrake&&active&&(spec.bike?i===1:i>=2)?70*fault.brakeFactor*(spec.brakeMultiplier||1):brake)*spec.mass/950,i);vehicle.wheelInfos[i].frictionSlip=attached?(spec.bike?5.5:off?(spec.monster?4:1.8):input.handbrake&&i>=2?1.05:spec.monster?5:3.8)*(spec.gripMultiplier||1):.4;}
  if(off&&speed>0){chassis.applyForce(chassis.velocity.scale(-40),new C.Vec3());}else if(speed>0){chassis.applyForce(chassis.velocity.scale(-8-speed*.6),new C.Vec3());}
- if((spec.monster||spec.ramTier)&&active){const push=Math.abs(engine)*4*(spec.ramMultiplier||1);environment.ram(chassis,dt,push,spec.ramMultiplier||1);traffic.ram(chassis,dt,push);}crowd.beforeStep(dt,state==='running');if(spec.bike)bikeDynamics.update(dt,chassis,vehicle,steer,active);semiTrailer.beforeStep(brake);metrics.measure('physics',()=>world.step(dt));crowd.afterStep(dt,state==='running'||state==='wreck');streetLife.afterStep();tossHoop.update(dt,state==='running'&&!streetLife.inside);traffic.update(dt);environment.update(dt,isSecret()?streetLife.focus:null);barrelEffects.update(dt);maybachDummy.update(dt);syncCar();semiTrailer.sync();if(isSecret()&&state==='running'){objectiveClock+=dt;if(objectiveClock>=.1){const objectiveDt=objectiveClock;objectiveClock=0;const focus=streetLife.focus;destructionLoop.update(objectiveDt,focus.x-view().ox,focus.z,spec.id,time,streetLife.mode==='vehicle');objective.update(focus.x-view().ox,focus.z,destructionLoop.preferred);contracts?.update(objectiveDt);cityShells?.update();secretView.detail.update(objectiveDt,focus.x-view().ox,focus.z);}}
+ if((spec.monster||spec.ramTier)&&active){const push=Math.abs(engine)*4*(spec.ramMultiplier||1);environment.ram(chassis,dt,push,spec.ramMultiplier||1);traffic.ram(chassis,dt,push);}crowd.beforeStep(dt,state==='running');if(spec.bike)bikeDynamics.update(dt,chassis,vehicle,steer,active);semiTrailer.beforeStep(brake);metrics.measure('physics',()=>world.step(dt));effects.step(vehicle.wheelInfos,wheelParts,visualWheelSlip,speed,active);crowd.afterStep(dt,state==='running'||state==='wreck');streetLife.afterStep();tossHoop.update(dt,state==='running'&&!streetLife.inside);traffic.update(dt);environment.update(dt,isSecret()?streetLife.focus:null);barrelEffects.update(dt);maybachDummy.update(dt);syncCar();semiTrailer.sync();if(isSecret()&&state==='running'){objectiveClock+=dt;if(objectiveClock>=.1){const objectiveDt=objectiveClock;objectiveClock=0;const focus=streetLife.focus;destructionLoop.update(objectiveDt,focus.x-view().ox,focus.z,spec.id,time,streetLife.mode==='vehicle');objective.update(focus.x-view().ox,focus.z,destructionLoop.preferred);contracts?.update(objectiveDt);cityShells?.update();secretView.detail.update(objectiveDt,focus.x-view().ox,focus.z);}}
  // Raycast wheels can touch a low curb without the chassis hitting it.
- if(active&&spec.golden&&state==='running'&&!pendingHit&&speed>2&&physicsTime-lastImpact>.7){const wheel=vehicle.wheelInfos.find(w=>w.isInContact&&w.raycastResult.body&&w.raycastResult.body!==ground&&w.raycastResult.body.userData?.kind!=='ramp');if(wheel)pendingHit={impact:Math.max(3,speed),kind:'scenery',point:new T.Vector3().copy(wheel.raycastResult.hitPointWorld),velocity:new T.Vector3().copy(chassis.velocity)};}
+ if(active&&(spec.golden||rush)&&state==='running'&&!pendingHit&&speed>2&&physicsTime-lastImpact>.7){const wheel=vehicle.wheelInfos.find(w=>w.isInContact&&w.raycastResult.body&&w.raycastResult.body!==ground&&w.raycastResult.body.userData?.kind!=='ramp');if(wheel)pendingHit={impact:Math.max(3,speed),kind:'scenery',point:new T.Vector3().copy(wheel.raycastResult.hitPointWorld),velocity:new T.Vector3().copy(chassis.velocity)};}
  if(streetLife.mode==='foot')pendingHit=null;if(pendingHit){const hit=pendingHit;pendingHit=null;handleHit(hit);}
- if(state==='running'){time+=dt;if(!isSecret()&&!duel?.info().ready){destructionClock+=dt;if(destructionClock>=.15){destructionClock=0;levelDestruction.update();}}}if(active&&state==='running'){forwardSpeed=chassis.velocity.dot(chassis.quaternion.vmult(forwardAxis,physicsForward));speed=chassis.velocity.length();if(Math.abs(forwardSpeed)>.3)lastDirection=forwardSpeed>0?1:-1;
- if(!isSecret()){const bayDistance=Math.hypot(chassis.position.x-view().ox-parkingTarget().x,chassis.position.z-parkingTarget().z);if(bayDistance>8)reverseTravel=0;else if(forwardSpeed<-.4)reverseTravel+=-forwardSpeed*dt;
- const f=chassis.quaternion.vmult(forwardAxis,physicsForward),up=chassis.quaternion.vmult(upAxis,physicsUp);parkingState=assessParking({x:chassis.position.x-view().ox,z:chassis.position.z,yaw:Math.atan2(-f.x,-f.z),halfWidth:spec.halfWidth||1.27,halfLength:spec.halfLength||2.4,speed,up:up.y,lastDirection:parkingTarget().reverse?(reverseTravel>.35?-1:0):lastDirection},parkingTarget());
- const gate=lot().gates[gateProgress];if(gate){
- if(passesGate(stepX,stepZ,chassis.position.x-view().ox,chassis.position.z,gate,lot().gateWidth,spec.halfWidth||1.27,Math.atan2(-f.x,-f.z),forwardSpeed)){gateProgress++;notify(gateProgress===3?'Route clear · park in '+lot().code:'Gate '+gateProgress+'/3 · follow the next marker');}}
- if(spec.semi){parkingState.trailerContained=semiTrailer.fits(parkingTarget(),view().ox,assessParking);parkingState.valid=parkingState.valid&&parkingState.trailerContained;}
+ if(state==='running'){time+=dt;if(!isSecret()&&!duel?.info().ready){destructionClock+=dt;if(destructionClock>=.15||(rush&&time>=RUSH_SECONDS-1e-7)){destructionClock=0;updateDestruction();}}}if(active&&state==='running'){forwardSpeed=chassis.velocity.dot(chassis.quaternion.vmult(forwardAxis,physicsForward));speed=chassis.velocity.length();if(Math.abs(forwardSpeed)>.3)lastDirection=forwardSpeed>0?1:-1;
+ if(!isSecret()){const bay=parkingTarget(),bayDistance=Math.hypot(chassis.position.x-view().ox-bay.x,chassis.position.z-bay.z);if(bayDistance>8)reverseTravel=0;else if(forwardSpeed<-.4)reverseTravel+=-forwardSpeed*dt;
+ const f=chassis.quaternion.vmult(forwardAxis,physicsForward),up=chassis.quaternion.vmult(upAxis,physicsUp);parkingState=assessParking({x:chassis.position.x-view().ox,z:chassis.position.z,yaw:Math.atan2(-f.x,-f.z),halfWidth:spec.halfWidth||1.27,halfLength:spec.halfLength||2.4,speed,up:up.y,lastDirection:bay.reverse?(reverseTravel>.35?-1:0):lastDirection},bay);
+ const gate=lot().gates[gateProgress];if(gate&&!rush){
+ if(passesGate(stepX,stepZ,chassis.position.x-view().ox,chassis.position.z,gate,lot().gateWidth,spec.halfWidth||1.27,Math.atan2(-f.x,-f.z),forwardSpeed)){gateProgress++;if(goalFocus==='park'&&!duel?.info().ready){cue(390+gateProgress*115);notify(gateProgress===3?'Route clear · park in '+lot().code:'Gate '+gateProgress+'/3 · follow the next marker');}}}
+ if(spec.semi){parkingState.trailerContained=semiTrailer.fits(bay,view().ox,assessParking);parkingState.valid=parkingState.valid&&parkingState.trailerContained;}
  parkingState.routeComplete=gateProgress===3;parkingState.valid=parkingState.valid&&parkingState.routeComplete;
  if(parkingState.valid&&physicsTime-lastImpact>.8)parkingHold+=dt;else parkingHold=0;if(parkingHold>=1.35&&goalFocus==='park')finish();}
  if(chassis.position.y<-8||Math.abs(chassis.position.x-view().ox)>(lot().worldHalf?lot().worldHalf-8:108)||Math.abs(chassis.position.z)>(lot().worldHalf?lot().worldHalf-8:108))recover();}
  for(const o of obstacles){o.mesh.position.copy(o.body.position);o.mesh.quaternion.copy(o.body.quaternion);}for(const d of loose){if(d.heldByHulk)continue;d.age+=dt;if(d.age>.45)d.body.collisionFilterMask=1|8|16|32;d.mesh.position.copy(d.body.position);d.mesh.quaternion.copy(d.body.quaternion);}for(let i=sparks.length-1;i>=0;i--){const p=sparks[i];p.life-=dt;p.v.y-=9.8*dt;p.mesh.position.addScaledVector(p.v,dt);if(p.life<0){scene.remove(p.mesh);p.active=false;sparks.splice(i,1);}}
  if(!isSecret()&&streetLife.mode==='vehicle'&&(state==='running'||state==='wreck'))director.record(physicsTime);if(state==='wreck'){wreckTime+=dt;director.renderEffects(wreckTime);$('replayProgress').style.width=Math.min(100,wreckTime/2.4*100)+'%';if(wreckTime>=2.4)startReplay();}
 }
-const mapCtx=$('map').getContext('2d');function hud(){
- const points=scoring.snapshot(time);runScore=points.pending;const compact=n=>n<10000?n.toLocaleString():(n/1000).toFixed(1)+'K';$('hitScore').textContent=compact(runScore)+' PTS';$('scoreMeta').textContent=(points.settled?'BANKED ×':'UNBANKED ×')+spec.scoreMultiplier+' · BANK '+compact(points.bank);$('comboState').textContent=points.combo>1?points.combo+' HIT · '+points.comboRemaining.toFixed(1)+'s':'';const fault=failures.snapshot();$('vehicleFault').textContent=state==='running'?fault.message:'';$('vehicleFault').hidden=!$('vehicleFault').textContent;
- $('destructionCounts').hidden=!isSecret();$('endDestruction').hidden=false;$('endDestruction').disabled=!isSecret()&&levelDestruction.getInfo().medal<1;$('endDestruction').textContent=isSecret()?'Bank & finish run':'Bank destruction medal';if(isSecret()){hudDestruction();return;}
- $('speed').textContent=Math.round(Math.abs(forwardSpeed)*2.237);$('distance').textContent=(levelIndex+1)+' / '+LOTS.length+' · '+lot().code;$('timer').textContent=Math.floor((time+penalty)/60)+':'+String(Math.floor((time+penalty)%60)).padStart(2,'0');$('progress').style.width=Math.min(100,(gateProgress+parkingHold/1.35)/4*100)+'%';$('healthBar').style.width=health+'%';$('condition').textContent=spec.golden?'INVINCIBLE':bumps+' bump'+(bumps===1?'':'s');$('gear').textContent=(forwardSpeed<-.3?'R':forwardSpeed>.3?'D':selectedGear===1?'D':'R')+'';paintGear();
- const p=parkingState;let hint='Park in '+lot().code+' · '+lot().kind;if(gateProgress<3)hint='Gate '+(gateProgress+1)+'/3'+(lot().gates[gateProgress].reverse?' · back through in R':' · follow the arrow');else if(p?.near){hint=spec.semi&&!p.trailerContained?'Bring the whole trailer into the bay':!p.contained?'Get all four corners inside':!p.aligned?'Face the bay’s arrow':!p.approach?'Back into this space in R':!p.stopped?(spec.noBrakes?'Coast or use opposite gear to stop':'Brake to a complete stop'):'Hold still…';}if(state==='ended')hint='Parked!';$('parkingHelp').textContent=gateProgress<3?'Gate '+(gateProgress+1)+' / 3':'Park · '+lot().code;$('objectiveHint').textContent=gateProgress<3?(lot().gates[gateProgress].reverse?'Reverse through the amber gate':'Drive through the amber gate'):hint;$('objectiveLabel').textContent=gateProgress<3?'NEXT GATE':'PARKING BAY';const objectiveTarget=lot().gates[gateProgress]||parkingTarget();updateObjectiveDirection(objectiveTarget);
- view().marker.fill.material.opacity=.18+(Math.sin(clock*3)+1)*.05;view().marker.fill.material.color.setHex(parkingHold>0?0xd3f59f:0x74e6ab);view().beacon.quaternion.copy(camera.quaternion);view().beacon.visible=gateProgress===3;
- view().gates.forEach((gate,i)=>{gate.label.visible=i===gateProgress;gate.label.quaternion.copy(camera.quaternion);gate.line.material.color.setHex(i<gateProgress?0x74e6ab:i===gateProgress?0xffcf72:0x81918a);gate.line.material.opacity=i===gateProgress?.95:i<gateProgress?.25:.13;gate.label.scale.setScalar(i===gateProgress?1.2:1);});
- const c=mapCtx;c.clearRect(0,0,168,230);c.fillStyle='#536660';c.fillRect(8,35,152,152);const scale=152/(lot().halfSize?lot().halfSize*2:128),xy=(x,z)=>[84+x*scale,111+z*scale];for(const m of view().mini){const [x,y]=xy(m.x,m.z);c.save();c.translate(x,y);c.rotate(-m.yaw);c.fillStyle=m.color;c.fillRect(-m.w*scale/2,-m.d*scale/2,m.w*scale,m.d*scale);c.restore();}lot().gates.forEach((a,i)=>{const [gx,gz]=xy(a.x,a.z);c.fillStyle=i<gateProgress?'#76d4a2':i===gateProgress?'#ffcf72':'#869892';c.beginPath();c.arc(gx,gz,i===gateProgress?5:3,0,Math.PI*2);c.fill();c.fillStyle='#183b37';c.font='bold 8px system-ui';c.fillText(String(i+1),gx,gz+3);});for(const t of [lot().target,...(lot().alternateTargets||[])]){const [tx,ty]=xy(t.x,t.z);c.save();c.translate(tx,ty);c.rotate(-t.yaw);c.fillStyle='#a4f3ad';c.fillRect(-t.w*scale/2,-t.d*scale/2,t.w*scale,t.d*scale);c.restore();}const [x,y]=xy(chassis.position.x-view().ox,chassis.position.z),f=chassis.quaternion.vmult(forwardAxis,physicsForward);c.save();c.translate(x,y);c.rotate(-Math.atan2(-f.x,-f.z));c.fillStyle='#fff4d7';c.beginPath();c.moveTo(0,-7);c.lineTo(-4,5);c.lineTo(4,5);c.closePath();c.fill();c.restore();c.fillStyle='#fff4d7';c.font='bold 11px system-ui';c.textAlign='center';c.fillText(lot().name,84,19);
+const mapCtx=$('map').getContext('2d');
+function mapPose(body,halfWidth,halfLength){
+ const q=body.quaternion;
+ return {x:body.position.x-view().ox,z:body.position.z,
+  yaw:Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y)),halfWidth,halfLength};
 }
-function updateObjectiveDirection(target){const dx=view().ox+target.x-chassis.position.x,dz=target.z-chassis.position.z,f=chassis.quaternion.vmult(forwardAxis,physicsForward),heading=Math.atan2(-f.x,-f.z),bearing=Math.atan2(-dx,-dz),turn=Math.atan2(Math.sin(bearing-heading),Math.cos(bearing-heading));$('objectiveArrow').style.transform='rotate('+(-turn*180/Math.PI)+'deg)';$('objectiveDistance').textContent=Math.round(Math.hypot(dx,dz))+' m';}
+function hud(){
+ const points=scoring.snapshot(time);runScore=points.pending;const compact=n=>n<10000?n.toLocaleString():(n/1000).toFixed(1)+'K';$('hitScore').textContent=compact(runScore)+' PTS';$('scoreMeta').textContent=(points.settled?'BANKED ×':'UNBANKED ×')+spec.scoreMultiplier+' · BANK '+compact(points.bank);$('comboState').textContent=points.combo>1?points.combo+' HIT · '+points.comboRemaining.toFixed(1)+'s':'';const fault=failures.snapshot();$('vehicleFault').textContent=state==='running'?fault.message:'';$('vehicleFault').hidden=!$('vehicleFault').textContent;
+ const paused=state==='paused',solo=!isSecret()&&!duel?.info().ready;
+ const showMap=solo&&streetLife.mode==='vehicle'&&(state==='running'||paused);
+ $('liveMap').hidden=!showMap||paused;
+ $('livePoints').textContent=runScore&&!rush?compact(runScore)+' PTS':'';
+ $('liveHealth').style.width=health+'%';
+ $('liveHealth').style.backgroundColor=spec.golden||rush?'#ffcb59':health<30?'#ff7055':health<60?'#ffc465':'#71e5bd';
+ $('liveHealth').parentElement.setAttribute('aria-label','Vehicle health '+Math.round(health)+'%');
+ $('destructionCounts').hidden=!isSecret();$('endDestruction').hidden=!!rush;$('endDestruction').disabled=!isSecret()&&levelDestruction.getInfo().medal<1;$('endDestruction').textContent=isSecret()?'Bank & finish run':'Bank destruction medal';if(isSecret()){
+  if(paused&&$('map').width!==168){$('map').width=168;$('map').height=230;}
+  hudDestruction();return;
+ }
+ if(paused&&$('map').width!==360){$('map').width=360;$('map').height=360;}
+ $('speed').textContent=Math.round(Math.abs(forwardSpeed)*2.237);$('distance').textContent=(levelIndex+1)+' / '+LOTS.length+' · '+lot().code;$('timer').textContent=Math.floor((time+penalty)/60)+':'+String(Math.floor((time+penalty)%60)).padStart(2,'0');$('progress').style.width=Math.min(100,(gateProgress+parkingHold/1.35)/4*100)+'%';$('healthBar').style.width=health+'%';$('condition').textContent=rush?'ARMORED':spec.golden?'INVINCIBLE':bumps+' bump'+(bumps===1?'':'s');$('gear').textContent=(forwardSpeed<-.3?'R':forwardSpeed>.3?'D':selectedGear===1?'D':'R')+'';paintGear();
+ if(rush){
+  const left=Math.max(0,Math.ceil(RUSH_SECONDS-time));
+  $('timer').textContent=left===60?'1:00':'0:'+String(left).padStart(2,'0');
+  $('progress').style.width=(100*left/RUSH_SECONDS)+'%';
+  $('distance').textContent='RUSH · '+lot().code;
+ }
+ const level=lot(),bay=parkingTarget(),gate=level.gates[gateProgress],p=parkingState;
+ const destroy=goalFocus==='destroy'&&solo;
+ $('parkingHelp').textContent=gate?'Gate '+(gateProgress+1)+' / '+level.gates.length:'Park · '+level.code;
+ $('objectiveHint').textContent=gate?(gate.reverse?'Reverse through in R':'Drive through the gate'):parkingCue(p,bay,spec,parkingHold);
+ $('objectiveLabel').textContent=gate?(gate.reverse?'REVERSE GATE':'NEXT GATE'):'PARKING BAY';
+ updateObjectiveDirection(gate||bay);
+ const v=view();
+ v.marker.fill.material.opacity=.2+(Math.sin(clock*3)+1)*.05;
+ v.marker.fill.material.color.setHex(parkingHold>0?0xd3f59f:0x74e6ab);
+ for(const alternate of v.alternates){
+  alternate.fill.material.opacity=v.marker.fill.material.opacity;
+  alternate.fill.material.color.copy(v.marker.fill.material.color);
+ }
+ v.gates.forEach((g,i)=>{
+  g.group.visible=!destroy&&solo;
+  g.line.material.color.setHex(i<gateProgress?0x74e6ab:i===gateProgress?0xffcf72:0x81918a);
+  g.line.material.opacity=i===gateProgress?.96:i<gateProgress?.25:.13;
+ });
+ if(showMap||paused){
+  const body=semiTrailer.body;
+  radarTarget=navigation.draw({view:v,level,car:mapPose(chassis,spec.halfWidth||1.27,spec.halfLength||2.4),
+   trailer:body?mapPose(body,1.36,6.2):null,speed,progress:gateProgress,bay,parking:p,hold:parkingHold,
+   destroy,tracker:levelDestruction,paused});
+ }
+}
+function updateObjectiveDirection(target){$('objectiveArrow').textContent='↑';const dx=view().ox+target.x-chassis.position.x,dz=target.z-chassis.position.z,f=chassis.quaternion.vmult(forwardAxis,physicsForward),heading=Math.atan2(-f.x,-f.z),bearing=Math.atan2(-dx,-dz),turn=Math.atan2(Math.sin(bearing-heading),Math.cos(bearing-heading));$('objectiveArrow').style.transform='rotate('+(-turn*180/Math.PI)+'deg)';$('objectiveDistance').textContent=Math.round(Math.hypot(dx,dz))+' m';}
 function hudDestruction(){
  const p=objective.getInfo(),loop=destructionLoop.getInfo(),job=loop.job,contract=contracts?.getInfo(),next=contract?.active?contract.target:loop.waiting?loop.escape:p.next;$('speed').textContent=Math.round(Math.abs(forwardSpeed)*2.237);$('distance').textContent=loop.jobs+' JOBS · '+loop.total+' DESTROYED';$('timer').textContent=Math.floor(time/60)+':'+String(Math.floor(time%60)).padStart(2,'0');$('progress').style.width=(job.done/Math.max(1,job.quota)*100)+'%';$('healthBar').style.width='100%';$('condition').textContent='INVINCIBLE';$('gear').textContent=(forwardSpeed<-.3?'R':selectedGear===1?'D':'R')+' · FREE ROAM';paintGear();
  $('destructionCounts').textContent='Best chain '+loop.record.chain+' · Best run '+loop.record.score.toLocaleString()+' · '+p.byKind.people.done+'/'+p.byKind.people.total+' pedestrians down';
@@ -337,6 +498,7 @@ function hudDestruction(){
 
  if(contract?.active){$('objectiveLabel').textContent=contract.title+' · $'+contract.reward;$('parkingHelp').textContent=contract.target.name;$('objectiveHint').textContent=contract.step;}
  view().marker.fill.visible=view().beacon.visible=state==='running'&&!!next;if(next){view().marker.fill.position.set(view().ox+next.x,.12,next.z);view().beacon.position.set(view().ox+next.x,5+Math.sin(clock*3)*.35,next.z);}
+ if(state!=='paused')return;
  const c=mapCtx,scale=152/500,xy=(x,z)=>[84+x*scale,111+z*scale];c.clearRect(0,0,168,230);c.fillStyle='#526d60';c.fillRect(8,35,152,152);
  for(const d of DISTRICTS){const [x,y]=xy(d.x,d.z);c.fillStyle='#'+d.color.toString(16).padStart(6,'0');c.fillRect(x-35,y-35,70,70);}
  for(const m of view().mini){const [x,y]=xy(m.x,m.z);c.fillStyle=m.color;c.fillRect(x-m.w*scale/2,y-m.d*scale/2,m.w*scale,m.d*scale);}
@@ -397,7 +559,7 @@ function pollController(dt){
  $('controllerGas').style.width=(padInput.gas*100)+'%';$('controllerBrake').style.width=(padInput.brake*100)+'%';
 }
 const guideGeometry=new T.BufferGeometry(),guidePositions=new Float32Array(2*19*2*3);guideGeometry.setAttribute('position',new T.BufferAttribute(guidePositions,3));const guides=new T.LineSegments(guideGeometry,new T.LineBasicMaterial({color:0xf4d686,transparent:true,opacity:.8,depthTest:false}));guides.frustumCulled=false;guides.renderOrder=3;scene.add(guides);
-const drawTrailerGuide=createTrailerReverseGuide(T,scene);
+const drawTrailerGuide=createTrailerReverseGuide(T,scene),guidePoint=new T.Vector3();
 function updateGuides(){
  const reversing=streetLife.mode==='vehicle'&&!isSecret()&&state==='running'&&(selectedGear===-1||forwardSpeed<-.2);
  const trailerPose=reversing&&lot().style==='churchStreet'?semiTrailer.reverseGuidePose():null;
@@ -405,9 +567,9 @@ function updateGuides(){
  guides.visible=reversing&&!trailerPose;
  if(!guides.visible)return;
  let k=0;
- const q=new T.Quaternion().copy(car.root.quaternion);
+ const q=car.root.quaternion;
  for(const side of [-1,1])for(let i=0;i<19;i++)for(let j=0;j<2;j++){
-  const d=2.5+(i+j)*.22,p=new T.Vector3(side*1.25-Math.tan(steer)*d*d/5.86,0,d).applyQuaternion(q);
+  const d=(spec.halfLength||2.4)+.1+(i+j)*.22,p=guidePoint.set(side*(spec.halfWidth||1.27)-Math.tan(steer)*d*d/(2*(spec.rear-spec.front||2.93)),0,d).applyQuaternion(q);
   guidePositions[k++]=carPos.x+p.x;guidePositions[k++]=.065;guidePositions[k++]=carPos.z+p.z;
  }
  guideGeometry.attributes.position.needsUpdate=true;
@@ -415,8 +577,14 @@ function updateGuides(){
 const eyeScratch=new T.Vector3(),forwardScratch=new T.Vector3();
 function updateCamera(dt){if(state==='replay'||state==='wreckReview')return;carPos.set(0,spec.offset,0).applyQuaternion(car.root.quaternion).add(car.root.position);if(firstPerson&&state!=='wreck'){if(streetLife.mode==='foot')carPos.copy(streetLife.cameraTarget());else{const seat=cockpitSeat();const eye=eyeScratch.set(spec.bike?0:(car.root.userData.steeringX??-.36),spec.bike?1.45:seat.height,spec.bike?-.15:seat.depth);carPos.copy(eye.applyQuaternion(car.root.quaternion).add(car.root.position));const f=forwardScratch.set(0,0,-1).applyQuaternion(car.root.quaternion);orbitYaw=Math.atan2(-f.x,-f.z)+vehicleLookYaw;}camGoal.copy(carPos);look.copy(carPos).add(new T.Vector3(-Math.sin(orbitYaw)*Math.cos(orbitPitch),-Math.sin(orbitPitch),-Math.cos(orbitYaw)*Math.cos(orbitPitch)).multiplyScalar(12));}else if(streetLife.mode==='foot'){carPos.copy(streetLife.cameraTarget());look.copy(carPos);if(!streetLife.inside)look.add(new T.Vector3(-Math.sin(orbitYaw)*6,-Math.sin(orbitPitch)*3,-Math.cos(orbitYaw)*6));const d=streetLife.inside?Math.min(5,orbitDistance):Math.min(12,orbitDistance);camGoal.set(carPos.x+Math.sin(orbitYaw)*Math.cos(orbitPitch)*d,carPos.y+Math.sin(orbitPitch)*d,carPos.z+Math.cos(orbitYaw)*Math.cos(orbitPitch)*d);if(streetLife.inside){camGoal.x=clamp(camGoal.x,-6007.7,-5992.3);camGoal.z=clamp(camGoal.z,-6.7,6.7);camGoal.y=Math.min(3.3,camGoal.y);}else{const hit=new C.RaycastResult();if(world.raycastClosest(new C.Vec3(carPos.x,carPos.y,carPos.z),new C.Vec3(camGoal.x,camGoal.y,camGoal.z),{collisionFilterMask:1|8,skipBackfaces:true},hit)){const v=new T.Vector3().copy(hit.hitPointWorld).sub(carPos),len=v.length();camGoal.copy(carPos).addScaledVector(v,Math.max(.1,(len-.3)/Math.max(.1,len)));}}}else if(state==='wreck'){look.set(0,0,0);for(const p of car.assemblies)look.add(p.position);look.multiplyScalar(1/car.assemblies.length);camGoal.copy(look).add(new T.Vector3(11,8,11));}else{const forward=new T.Vector3(0,0,-1).applyQuaternion(car.root.quaternion);const yaw=Math.atan2(-forward.x,-forward.z);if(orbitMode!=='orbit')orbitYaw=yaw+(orbitMode==='back'?Math.PI:0);
  const dock=orbitMode==='dock';
- const d=orbitDistance*(dock&&camera.aspect<1?1.42:camera.aspect<.8?1.18:1);
+ const towing=spec.semi&&semiTrailer.body&&orbitMode==='follow';
+ const d=orbitDistance*(towing&&camera.aspect<.8?1.45:dock&&camera.aspect<1?1.42:camera.aspect<.8?1.18:1);
  look.copy(carPos);
+ if(towing){
+  // Keep the fifth wheel near the centre and the trailer above the pedals.
+  look.x+=(semiTrailer.body.position.x-carPos.x)*.56;
+  look.z+=(semiTrailer.body.position.z-carPos.z)*.56;
+ }
  if(dock){
   orbitYaw=yaw+(Math.sin(yaw-2.2)<0?-2.2:2.2);
   const trailer=semiTrailer.body;
@@ -444,15 +612,29 @@ duel=createMultiplayer({T,scene,camera,profile:()=>({level:duelLevel??levelIndex
 makeVehicle:id=>{const gold=id.endsWith('-gold');if(id==='monster-gold'||id==='monster')return buildMonsterTruck(T);const key=gold?id.slice(0,-5):id;const v=VEHICLES.find(v=>v.id===key)||VEHICLES[0];const base=sizeChallengeVehicle(T,v.id==='roadster'?buildRoadster(T):buildDetailedVehicle(T,v),v);return gold?buildGoldenVehicle(T,base):base;},worldX:()=>view().ox,onStart:(role,level,character)=>{loadLevel(level,{multiplayer:true});start();streetLife.setCharacter(character);duelSpawn(role);},onRespawn:duelSpawn,onNotice:notify,onCombatEffect:e=>{if(e.kind==='vehicle-wreck'){const p=new T.Vector3(e.p[0]+view().ox,e.p[1],e.p[2]);barrelEffects.show(p);burst(p,20);crashSound(32);}else if(e.kind==='blast'){const p=new T.Vector3(e.p[0]+view().ox,e.p[1],e.p[2]);barrelEffects.show(p);burst(p,12);}else if(e.kind==='web'){const from=new T.Vector3(e.from[0]+view().ox,e.from[1],e.from[2]),to=new T.Vector3(e.to[0]+view().ox,e.to[1],e.to[2]),normal=from.clone().sub(to).normalize();streetLife.webs.shoot(from,to,e.hit?normal:null,e.hit?(e.target==='remote'?e.object:streetLife.getWebTarget()):null);}},blocked:(from,dir,range)=>{const a=new C.Vec3(from[0]+view().ox,from[1],from[2]),b=new C.Vec3(a.x+dir[0]*range,a.y+dir[1]*range,a.z+dir[2]*range),hit=new C.RaycastResult();return world.raycastClosest(a,b,{collisionFilterMask:1|8,skipBackfaces:true},hit)?hit.distance:range;}});
 duelUI=createMultiplayerUI({duel,levels:MULTIPLAYER_LEVELS,getLevel:()=>duelLevel??levelIndex,onLevel:value=>duelLevel=value,getCharacter:()=>duelCharacter,onCharacter:id=>{duelCharacter=characterById(id).id;streetLife.setCharacter(duelCharacter);try{progressStorage.setItem('parkside-duel-character-v1',duelCharacter);}catch{}},onOpen:()=>{resumeAfterDuelPanel=state==='running'||state==='countdown';if(resumeAfterDuelPanel)pause();clearInput();},onClose:()=>{if(resumeAfterDuelPanel&&state==='paused')pause();resumeAfterDuelPanel=false;clearInput();}});
 for(const id of ['intro','pausePanel']){const button=document.createElement('button');button.className='pill duel-launch';button.textContent='Multiplayer';button.onclick=()=>duelUI.show();$(id).querySelector(id==='intro'?'p.intro-copy':'h2').after(button);}
-garageMenu=createGarageMenu({T,getItems:showroomItems,getSelected:()=>car,onSelect:selectShowroomVehicle,onConfirm:()=>{menuVehicleChosen=true;},isMenu:()=>state==='menu'&&!duelUI?.open});
+garageMenu=createGarageMenu({T,getItems:showroomItems,getSelected:()=>car,onSelect:selectShowroomVehicle,onConfirm:()=>{
+ menuVehicleChosen=true;
+ if(spec.semi&&!isSecret()&&!bayFits(spec,lot().target)){
+  const dock=LOTS.findIndex(l=>l.style==='churchStreet');
+  if(dock>=0)loadLevel(dock);
+ }
+},isMenu:()=>state==='menu'&&!duelUI?.open});
+$('rushStart').onclick=()=>{
+ if(state!=='menu'||isSecret()||!unlocked(levelIndex)||modeFor(levelIndex)!==levelMode)return;
+ setRush(true);start();
+};
 function resize(){if(wheelPointer!==null)clearInput();renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();camInit=false;}window.addEventListener('resize',resize);resize();$('intro').querySelector('.panel').prepend(document.querySelector('.top'));configureVehicle();renderGarage();loadLevel(0);$('start').disabled=false;renderLots();
 $('view').addEventListener('webglcontextlost',e=>{e.preventDefault();if(state==='running')pause();$('fatal').hidden=false;$('errorText').textContent='The graphics context was interrupted. Reload to resume.';});
 function syncGarageModel(item){if(item.root.visible){if(item.root.parent!==scene)scene.add(item.root);}else if(item.root.parent===scene)scene.remove(item.root);}
 let hudClock=0;function frame(realDt){metrics.sample('frame',realDt*1000);clock+=realDt;pollController(realDt);updateWheel(realDt);slow=state==='running'&&(keys.ShiftLeft||keys.ShiftRight||touch.slow);$('slowBadge').hidden=!slow;const dt=Math.min(.05,realDt*(slow?.24:1));if(state==='countdown'){countdown-=realDt;if(countdown<=0){state='running';notify('Go!',1);}}
- if(!streetLife.shopOpen&&(state==='running'||state==='countdown'||state==='menu'||state==='wreck'))physics(dt);else if(state==='replay'){cityShells?.originals();trafficLOD?.originals();hospitalLOD?.originals();director.update(realDt);}view().group.userData.powerGrid?.update(realDt,notify);streetLife.updateVisuals(realDt);if(state==='running'||state==='countdown'||state==='menu'||state==='wreck'){crowd.render();streetLife.webs.render();environment.render(dt,isSecret()?streetLife.focus:null);}duel.update(realDt);syncSeatControls();updateCamera(realDt);if(isSecret()&&state==='running'&&!streetLife.inside){const focus=streetLife.focus;trafficLOD?.update(focus.x-view().ox,focus.z,camera);}if(!isSecret()&&state==='running'&&!streetLife.inside){const p=streetLife.focus;hospitalLOD?.update(p.x-view().ox,p.z,camera);}if(clock>noticeUntil)$('notice').style.opacity='0';flash*=Math.exp(-realDt*6);$('crashFlash').style.opacity=flash;hudClock+=realDt;if(hudClock>.1){hud();if(duel.info().ready){$('objectiveLabel').textContent='PLAYER DUEL';$('parkingHelp').textContent=duel.info().pose?.safe?'Rival is indoors':duel.info().opponent.hp===0?'Rival knocked out':'Find your rival';$('objectiveHint').textContent='Webs slow · guns damage · leave in Multiplayer';const pose=duel.info().pose;if(pose&&pose.active&&!pose.safe)updateObjectiveDirection({x:pose.p[0],z:pose.p[2]});else $('objectiveDistance').textContent='';}streetLife.ui();paintParkerGoal();$('perspectiveButton').hidden=state!=='running'||streetLife.shopOpen;$('perspectiveButton').textContent=firstPerson?'3rd person · R3':'1st person · R3';$('perspectiveButton').setAttribute('aria-pressed',String(firstPerson));hudClock=0;}if(gain){gain.gain.setTargetAtTime(sound&&state==='running'&&streetLife.mode==='vehicle'&&health>0?.024+(input.gas||0)*.026:0,audioCtx.currentTime,.12);engineOsc.frequency.setTargetAtTime(30+Math.abs(forwardSpeed)*3+(input.gas||0)*12,audioCtx.currentTime,.1);}sky.follow(camera);for(const item of garage)syncGarageModel(item);for(const item of goldenGarage.values())syncGarageModel(item);if(monster)syncGarageModel(monster);if(state==='menu')garageMenu?.tick(realDt);else metrics.measure('renderSubmit',()=>renderer.render(scene,camera));}
+ if(!streetLife.shopOpen&&(state==='running'||state==='countdown'||state==='menu'||state==='wreck'))physics(dt);else if(state==='replay'){cityShells?.originals();trafficLOD?.originals();hospitalLOD?.originals();director.update(realDt);}view().group.userData.powerGrid?.update(realDt,notify);streetLife.updateVisuals(realDt);if(state==='running'||state==='countdown'||state==='menu'||state==='wreck'){crowd.render();streetLife.webs.render();environment.render(dt,isSecret()?streetLife.focus:null);}duel.update(realDt);syncSeatControls();updateCamera(realDt);
+ const showRoute=state==='running'&&!isSecret()&&goalFocus==='park'&&!duel.info().ready&&streetLife.mode==='vehicle';
+ beacon.update(camera,view().ox,lot(),gateProgress,showRoute?parkingTarget():null,chassis.position,showRoute,innerHeight);
+ effects.render(car.root,spec,semiTrailer.body,(state==='running'||state==='paused')&&!streetLife.inside);
+ if(isSecret()&&state==='running'&&!streetLife.inside){const focus=streetLife.focus;trafficLOD?.update(focus.x-view().ox,focus.z,camera);}if(!isSecret()&&state==='running'&&!streetLife.inside){const p=streetLife.focus;hospitalLOD?.update(p.x-view().ox,p.z,camera);}if(clock>noticeUntil)$('notice').style.opacity='0';flash*=Math.exp(-realDt*6);$('crashFlash').style.opacity=flash;hudClock+=realDt;if(hudClock>.1){if(state==='running'||state==='countdown')hud();if(duel.info().ready){$('objectiveLabel').textContent='PLAYER DUEL';$('parkingHelp').textContent=duel.info().pose?.safe?'Rival is indoors':duel.info().opponent.hp===0?'Rival knocked out':'Find your rival';$('objectiveHint').textContent='Webs slow · guns damage · leave in Multiplayer';const pose=duel.info().pose;if(pose&&pose.active&&!pose.safe)updateObjectiveDirection({x:pose.p[0],z:pose.p[2]});else $('objectiveDistance').textContent='';}streetLife.ui();paintParkerGoal();$('perspectiveButton').hidden=state!=='running'||streetLife.shopOpen;$('perspectiveButton').textContent=firstPerson?'3rd person · R3':'1st person · R3';$('perspectiveButton').setAttribute('aria-pressed',String(firstPerson));hudClock=0;}if(gain){gain.gain.setTargetAtTime(sound&&state==='running'&&streetLife.mode==='vehicle'&&health>0?.024+(input.gas||0)*.026:0,audioCtx.currentTime,.12);engineOsc.frequency.setTargetAtTime(30+Math.abs(forwardSpeed)*3+(input.gas||0)*12,audioCtx.currentTime,.1);}sky.follow(camera);for(const item of garage)syncGarageModel(item);for(const item of goldenGarage.values())syncGarageModel(item);if(monster)syncGarageModel(monster);if(state==='menu')garageMenu?.tick(realDt);else metrics.measure('renderSubmit',()=>renderer.render(scene,camera));}
 createFrameLoop({frame,quality,now:()=>performance.now(),request:requestAnimationFrame}).start();
 // Read-only state inspection plus deterministic integration hooks for local development.
-window.roadster={getState:()=>({edition:'evolution',title:'Parker Destroy',goal:goalFocus,destructionMedal:isSecret()?null:levelDestruction.getInfo(),medals:saves.map(s=>({parking:s?.stars||0,destruction:s?.destruction||0})),tossHoop:tossHoop.getInfo(),levelMode,timings:metrics.snapshot(),simulation:simulationClock.getInfo(),wheelRendering:wheelRenderInfo(car),multiplayer:duel.info(),maybachDummy:maybachDummy.getInfo(),performance:quality.getInfo(),semiTrailer:semiTrailer.getInfo(),power:view().group.userData.powerGrid?.getInfo()||null,cityRendering:cityShells?.getInfo(),trafficRendering:trafficLOD?.getInfo(),contracts:contracts?.getInfo(),upgrades:streetLife.economy.upgradeInfo(vehicleKey(car)),vehiclePower:spec.power,streetLife:streetLife.getInfo(),state,health,distance,time,speed,forwardSpeed,position:{...chassis.position},vehicle:spec.id,partsLost:totalLost,golden:!!spec.golden,monster:!!spec.monster,goldUnlocked:goldUnlocked(),driverSide:car.root.userData.driverSide,penalty,attached:car.assemblies.filter(p=>p.userData.attached).map(p=>p.name),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,level:levelIndex,secretUnlocked:goldUnlocked(),secret:isSecret(),destruction:isSecret()?objective?.getInfo():null,bonusUnlocked:baseComplete(),noBrakes:!!spec.noBrakes,parking:parkingState,parkingHold,bumps,gear:selectedGear,firstPerson,boundary:boundary.getInfo(),orbitMode,orbitYaw,orbitPitch,orbitDistance,controller:controller.getState(),pedals:{gas:input.gas||0,brake:input.brake||0},mode:isSecret()?'destruction':mode,steering:steer,wheelAngle,wheelVisualOmega:visualWheelOmega.slice(0,vehicle.wheelInfos.length),wheelVisualAngle:visualWheelAngle.slice(0,vehicle.wheelInfos.length),wheelSlip:visualWheelSlip.slice(0,vehicle.wheelInfos.length),score:runScore,scoring:scoring.snapshot(time),failure:failures.snapshot(),dimensions:{halfWidth:spec.halfWidth||1.27,halfLength:spec.halfLength||2.4,track:spec.track,front:spec.front,rear:spec.rear,radius:spec.radius},route:{cleared:gateProgress,total:isSecret()?0:3,next:lot().gates[gateProgress]||null},endless:isSecret()?destructionLoop?.getInfo():null,effects:{sparks:sparks.length,sparkPool:sparkPool.length,sparkLimit:72},memory:renderer.info.memory||null,secretDetail:secretView?.detail.getInfo()||null,environment:environment.getInfo(),terrain:terrain.getInfo(),parkedTraffic:traffic.getInfo(),pedestrians:crowd.getInfo(),replay:director.getInfo()}),start,renderer,scene,camera};
+window.roadster={getState:()=>({edition:'evolution',title:'Parker Destroy',goal:goalFocus,rush:rush?.status(time)||null,destructionMedal:isSecret()?null:levelDestruction.getInfo(),medals:saves.map(s=>({parking:s?.stars||0,destruction:s?.destruction||0})),tossHoop:tossHoop.getInfo(),levelMode,timings:metrics.snapshot(),simulation:simulationClock.getInfo(),wheelRendering:wheelRenderInfo(car),multiplayer:duel.info(),maybachDummy:maybachDummy.getInfo(),performance:quality.getInfo(),semiTrailer:semiTrailer.getInfo(),power:view().group.userData.powerGrid?.getInfo()||null,cityRendering:cityShells?.getInfo(),trafficRendering:trafficLOD?.getInfo(),contracts:contracts?.getInfo(),upgrades:streetLife.economy.upgradeInfo(vehicleKey(car)),vehiclePower:spec.power,streetLife:streetLife.getInfo(),state,health,distance,time,speed,forwardSpeed,position:{...chassis.position},vehicle:spec.id,partsLost:totalLost,golden:!!spec.golden,monster:!!spec.monster,goldUnlocked:goldUnlocked(),driverSide:car.root.userData.driverSide,penalty,attached:car.assemblies.filter(p=>p.userData.attached).map(p=>p.name),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,level:levelIndex,secretUnlocked:goldUnlocked(),secret:isSecret(),destruction:isSecret()?objective?.getInfo():null,bonusUnlocked:baseComplete(),noBrakes:!!spec.noBrakes,parking:parkingState,parkingHold,bumps,gear:selectedGear,firstPerson,boundary:boundary.getInfo(),orbitMode,orbitYaw,orbitPitch,orbitDistance,controller:controller.getState(),pedals:{gas:input.gas||0,brake:input.brake||0},mode:isSecret()?'destruction':mode,steering:steer,wheelAngle,wheelVisualOmega:visualWheelOmega.slice(0,vehicle.wheelInfos.length),wheelVisualAngle:visualWheelAngle.slice(0,vehicle.wheelInfos.length),wheelSlip:visualWheelSlip.slice(0,vehicle.wheelInfos.length),score:runScore,scoring:scoring.snapshot(time),failure:failures.snapshot(),dimensions:{halfWidth:spec.halfWidth||1.27,halfLength:spec.halfLength||2.4,track:spec.track,front:spec.front,rear:spec.rear,radius:spec.radius},route:{cleared:gateProgress,total:isSecret()?0:3,next:lot().gates[gateProgress]||null},endless:isSecret()?destructionLoop?.getInfo():null,effects:{...effects.getInfo(),sparks:sparks.length,sparkPool:sparkPool.length,sparkLimit:72},memory:renderer.info.memory||null,secretDetail:secretView?.detail.getInfo()||null,environment:environment.getInfo(),terrain:terrain.getInfo(),parkedTraffic:traffic.getInfo(),pedestrians:crowd.getInfo(),replay:director.getInfo()}),start,renderer,scene,camera};
 if(location.hostname==='localhost'||location.hostname==='127.0.0.1')window.roadster.test={levelDestruction,setGoalFocus,finishLevelDestruction,tossHoop,semiTrailer,duel,duelUI,maybachDummy,quality,get trafficLOD(){return trafficLOD;},get cityShells(){return cityShells;},boundary,togglePerspective,setFootCamera:(yaw,pitch=.28)=>{orbitYaw=yaw;orbitPitch=pitch;camInit=false;},streetLife,environment,terrain,lots,scoring,failures,chassis,world,vehicle,obstacles,crowd,traffic,get car(){return car;},get objective(){return objective;},get destructionLoop(){return destructionLoop;},get contracts(){return contracts;},get spec(){return spec;},get secretView(){return secretView;},selectVehicle,detach,explode,restore,recover,step:physics,loadLevel,assessParking,setGoldenMode,handleHit,finish,setCamera,setGear:v=>selectedGear=v,director,continueWreck,startReplay,updateWheel,updateVisualWheelSpin,setMode:v=>mode=v,setState:v=>state=v,teleport:(x,z,yaw=0,v=0)=>{chassis.position.set(view().ox+x,Math.max(1,spec.offset+.15),z);chassis.quaternion.setFromEuler(0,yaw,0);const f=chassis.quaternion.vmult(forwardAxis,physicsForward);chassis.velocity.set(f.x*v,0,f.z*v);chassis.angularVelocity.setZero();chassis.aabbNeedsUpdate=true;chassis.wakeUp();resetVehicleMotion();},input:keys};
 function arriveFromAfterHours(){
  if(!clubArrival)return;
