@@ -1,6 +1,7 @@
 import { buildDen, dens } from "./cabal.js?v=4";
 import { floodHalf, laneWidth, progress } from "./bosses.js?v=4";
 import { toyWorkshop } from "./toys.js?v=7";
+import { chartSurface, harborRoute, harborWalkable, layOutDistrict, nearestHarborGround } from "./surface.js?v=8";
 let THREE;
 try {
   THREE = await import("../castle-smasher/vendor/three.module.js");
@@ -136,6 +137,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   scene.add(shield);
   const rats = [];
   let den = false;
+  let surface = "button";
   let mascotRat;
   let hatch = null;
   const beacon = new THREE.Mesh(new THREE.RingGeometry(1.97, 2.14, 30),
@@ -424,6 +426,7 @@ export function makeWorld(canvas, container, reducedMotion) {
 
   function load(district, menu = false, hunt = false) {
     den = false;
+    surface = district.landmark;
     clearActors();
     mascot.visible = !hunt;
     if (hunt && menu) {
@@ -474,9 +477,10 @@ export function makeWorld(canvas, container, reducedMotion) {
       const clock = type === "clock";
       const tall = type === "tower";
       const landmark = type === "landmark";
-      const w = type === "house" ? between(2.22, 3.02) : between(2.1, 2.75);
-      const d = between(2.25, 2.91);
-      const h = tall ? between(4, 5.7) : between(1.55, 3.22);
+      const warehouse = surface === "gear" && !clock && !landmark;
+      const w = warehouse ? between(3.14, 3.54) : type === "house" ? between(2.22, 3.02) : between(2.1, 2.75);
+      const d = warehouse ? between(2.79, 3.24) : between(2.25, 2.91);
+      const h = tall ? between(4, 5.7) : warehouse ? between(1.65, 2.58) : between(1.55, 3.22);
       const color = forcedColor ?? choose(district.colors);
       const structure = { x, z, w, d, h: landmark ? 3.9 : clock ? 2.9 : h, type, color, hp: tall || landmark ? 2 : 1, parts: [] };
       buildings.push(structure);
@@ -535,6 +539,11 @@ export function makeWorld(canvas, container, reducedMotion) {
         put("box", color, -0.14, h + 0.44, 0.06, w * 0.66, 0.46, d * 0.65);
         put("cylinder", district.trim, -0.34, h + 0.91, 0.06, 0.11, 0.65, 0.11);
         put("ball", 0xffa069, -0.34, h + 1.28, 0.06, 0.28, 0.23, 0.28);
+      } else if (warehouse) {
+        put("round", 0x50697d, 0, h + 0.36, 0, w + 0.13, 0.44, d + 0.18);
+        for (let rib = -2; rib <= 2; rib++) {
+          put("box", district.trim, rib * w / 6.2, h + 0.57, 0, 0.07, 0.09, d * 0.87);
+        }
       } else {
         const roof = choose(district.colors);
         put("round", roof, 0, h + 0.26, 0, w * 0.86, 0.25, d * 0.88);
@@ -554,61 +563,35 @@ export function makeWorld(canvas, container, reducedMotion) {
           }
         }
       }
-      put("box", 0x33485e, 0, 0.54, d / 2 + 0.03, 0.56, 0.8, 0.07);
-      if (!tall) {
+      put("box", 0x33485e, 0, warehouse ? 0.67 : 0.54, d / 2 + 0.03,
+        warehouse ? 1.32 : 0.56, warehouse ? 1.09 : 0.8, 0.07);
+      if (warehouse) {
+        for (let rail = 0; rail < 4; rail++) {
+          put("box", 0x8a9cae, 0, 0.27 + rail * 0.23, d / 2 + 0.08, 1.21, 0.055, 0.051);
+        }
+      } else if (!tall) {
         for (let i = -2; i <= 2; i++) {
           put("box", i % 2 ? district.trim : 0xf88273, i * 0.2, 0.96, d / 2 + 0.18, 0.21, 0.115, 0.42);
         }
       }
     }
 
-    add("box", district.landmark === "gear" ? 0x267498 : district.earth, 0, -0.32, 0, 173, 0.36, 173);
-    for (let i = -34; i <= 34; i += 2) {
-      for (const side of [-1, 1]) {
-        const color = i % 4 === 0 ? 0xf45137 : 0xffecc2;
-        add("box", color, side * 33.91, 0.22, i, 0.53, 0.47, 1.97);
-        add("box", color, i, 0.22, side * 33.91, 1.97, 0.47, 0.53);
-      }
-    }
-    add("box", district.road, 0, -0.11, 0, 68.3, 0.2, 68.3);
-    for (let ix = -3; ix <= 3; ix++) {
-      for (let iz = -3; iz <= 3; iz++) {
-        const x = ix * 9.5;
-        const z = iz * 9.5;
-        const plaza = ix === 0 && iz === 0;
-        add("box", district.wall, x, 0.045, z, 7.86, 0.12, 7.86);
-        add("box", plaza ? district.parks : district.trim, x, 0.106, z, 7.68, 0.082, 7.68);
-        for (const sign of [-1, 1]) {
-          add("box", 0xe9d399, x + sign * 3.7, 0.149, z, 0.05, 0.015, 6.6);
-          add("box", 0xe9d399, x, 0.149, z + sign * 3.7, 6.6, 0.015, 0.05);
-        }
-        for (let offset = -2.7; offset <= 2.7; offset += 1.8) {
-          add("box", 0xf0ceb7, x + offset, 0.006, z + 4.75, 0.55, 0.017, 0.065);
-          add("box", 0xf0ceb7, x + 4.75, 0.006, z + offset, 0.065, 0.017, 0.55);
-        }
-        if (plaza) {
-          building(-2.98, 2.87, "house", district.colors[0]);
-          building(2.05, -2, "house", district.colors[1]);
-          tree(1.23, -3.46, 0.86);
-          continue;
-        }
-        const sideStreet = Math.abs(ix) === 3 || Math.abs(iz) === 3;
+    if (surface === "button") {
+      add("box", district.earth, 0, -0.32, 0, 173, 0.36, 173);
+      add("box", district.road, 0, -0.11, 0, 68.3, 0.2, 68.3);
+      for (let i = -34; i <= 34; i += 2) {
         for (const side of [-1, 1]) {
-          const pick = rng();
-          const extraClocks = district.seed === 72 ? 0.17 : 0.12;
-          const heightChance = district.seed === 84 ? 0.44 : 0.26;
-          let type = pick < extraClocks ? "clock" : pick < extraClocks + heightChance && !sideStreet ? "tower" : "house";
-          if ((ix === 0 && iz === -1 && side === -1) || (ix === 1 && iz === 1 && side === 1)) type = "landmark";
-          building(x + side * 1.77, z + between(-0.89, 0.89), type);
+          const color = i % 4 === 0 ? 0xf45137 : 0xffecc2;
+          add("box", color, side * 33.91, 0.22, i, 0.53, 0.47, 1.97);
+          add("box", color, i, 0.22, side * 33.91, 1.97, 0.47, 0.53);
         }
-        tree(x + between(-2.6, 2.6), z + 2.52, between(0.74, 1.1));
-        add("cylinder", 0x526175, x + 3.17, 0.85, z - 2.85, 0.09, 1.48, 0.09);
-        add("ball", 0xffe7b3, x + 3.17, 1.6, z - 2.85, 0.31, 0.3, 0.31);
       }
     }
+    const duckSpots = layOutDistrict(district, { add, building, tree, rng, between });
     for (let i = 0; i < 34; i++) {
       const angle = (i / 34) * tau;
       const radius = between(43, 73);
+      if (surface === "gear" && Math.cos(angle) < 0.08) continue;
       add("ball", choose([district.parks, district.earth, district.wall]), Math.sin(angle) * radius,
         -0.26, Math.cos(angle) * radius, between(7, 21), between(2, 6.8), between(7, 19));
     }
@@ -622,7 +605,7 @@ export function makeWorld(canvas, container, reducedMotion) {
     }
     bake();
     if (!menu) {
-      for (const [x, z] of [[2.89, 1.16], [-4.74, -5], [5.1, 10], [13.9, -13], [-15, 4.8], [-14, -17], [5, -23], [23, 0], [-4.7, 22]]) {
+      for (const [x, z] of duckSpots) {
         const mesh = template.clone();
         const shade = shadow.clone();
         mesh.castShadow = false;
@@ -660,7 +643,8 @@ export function makeWorld(canvas, container, reducedMotion) {
   }
 
   function streetBlocked(x, z) {
-    return buildings.some(b => b.hp > 0 && Math.abs(b.x - x) < b.w / 2 + 0.28 && Math.abs(b.z - z) < b.d / 2 + 0.28);
+    return !walkable(x, z)
+      || buildings.some(b => b.hp > 0 && Math.abs(b.x - x) < b.w / 2 + 0.28 && Math.abs(b.z - z) < b.d / 2 + 0.28);
   }
 
   function drawStreetRats(dt) {
@@ -1032,7 +1016,8 @@ export function makeWorld(canvas, container, reducedMotion) {
         duck.shadow.position.set(duck.x, 0.176, duck.z);
         duck.shadow.scale.setScalar(0.66 - hop * 0.16);
       }
-      const nextZoom = !fight ? 1 : narrow ? Math.max(1.17, Math.min(1.63, 0.72 / camera.aspect)) : 1.15;
+      const nextZoom = !fight ? (den || surface === "button" ? 1 : 1.08)
+        : narrow ? Math.max(1.17, Math.min(1.63, 0.72 / camera.aspect)) : 1.15;
       const nextBias = fight?.phase === "decoys" || fight?.phase === "shuffle" ? (narrow ? 0.54 : 0.7) : 1;
       const blend = needsCameraSnap || reducedMotion ? 1 : 1 - Math.exp(-5.8 * dt);
       zoom += (nextZoom - zoom) * blend;
@@ -1085,6 +1070,15 @@ export function makeWorld(canvas, container, reducedMotion) {
     ray.setFromCamera(pointer, camera);
   }
   const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
+  function walkable(x, z) {
+    return den || surface !== "gear" || harborWalkable(x, z);
+  }
+  function groundPoint(x, z) {
+    return walkable(x, z) ? { x, z } : nearestHarborGround(x, z);
+  }
+  function groundRoute(from, to) {
+    return !den && surface === "gear" ? harborRoute(from, to) : null;
+  }
   function pickGround(clientX, clientY) {
     aimRay(clientX, clientY);
     if (!ray.ray.intersectPlane(floor, contact)) return null;
@@ -1112,6 +1106,7 @@ export function makeWorld(canvas, container, reducedMotion) {
   }
   return {
     load, enterDen, revealHatch, rats, resize, fitMenu, poseBaron,
-    deflectGlove: baron.deflect, render, screenPoint, pickTarget, pickGround, breakBuilding, crack, burst, ducks
+    deflectGlove: baron.deflect, render, screenPoint, pickTarget, pickGround, walkable, groundPoint, groundRoute,
+    chart: map => chartSurface(map, surface), breakBuilding, crack, burst, ducks
   };
 }

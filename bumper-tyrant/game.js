@@ -22,7 +22,7 @@ main();
 
 async function main() {
   try {
-    const engine = await import("./world.js?v=7");
+    const engine = await import("./world.js?v=8");
     run(engine);
   } catch (error) {
     console.error(error);
@@ -392,7 +392,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       if (action) ui.mission.textContent = action;
       const hint = round.won ? den.boss + " defeated!" : fight ? fightHint(fight) : !surface
         ? "Smash the vats to start the fight." : round.hatch
-        ? "Hatch uncovered! Step onto it to descend." : "Turn sharply to swing the glove into buildings.";
+        ? "Hatch uncovered! Step onto it to descend." : district.landmark === "gear"
+        ? "Follow the bridges between the piers." : "Turn sharply to swing the glove into buildings.";
       if (ui.tactic.textContent !== hint) ui.tactic.textContent = hint;
       ui.tactic.dataset.phase = fight?.phase ?? (surface && round.hatch ? "open" : "search");
     }
@@ -421,6 +422,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   }
 
   function blocked(x, z) {
+    if (!world.walkable(x, z)) return true;
     return buildings.some((b) => {
       if (b.hp <= 0) return false;
       const dx = Math.max(0, Math.abs(b.x - x) - b.w * 0.5);
@@ -443,9 +445,11 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
 
   // Clear the nearest obstruction on the way to a tapped target.
   function onRoute() {
-    const angle = aimAt(destination);
+    const turn = world.groundRoute(player, destination);
+    const goal = turn ? { ...turn, type: "route" } : destination;
+    const angle = aimAt(goal);
     const dx = Math.sin(angle), dz = Math.cos(angle);
-    let closest = destination;
+    let closest = goal;
     let distance = distanceTo(closest);
     for (const b of buildings) {
       if (b.hp <= 0 || b === destination) continue;
@@ -477,13 +481,16 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       const next = onRoute();
       const dist = distanceTo(next);
       const angle = aimAt(next);
-      const ground = next.type === "waypoint" || next.type === "hatch";
-      if (dist < (next.type === "hatch" ? 1.1 : ground ? 0.47 : 4.45)) {
+      const routing = next.type === "route";
+      const ground = routing || next.type === "waypoint" || next.type === "hatch";
+      if (dist < (next.type === "hatch" ? 1.1 : routing ? 0.12 : ground ? 0.47 : 4.45)) {
         if (next.type === "hatch") descend();
-        else if (ground) destination = null;
+        else if (ground) {
+          if (!routing) destination = null;
+        }
         else if (round.cooldown <= 0) smash(next);
       } else {
-        const pace = ground ? Math.min(1, dist * 0.55) : 1;
+        const pace = ground ? clamp(dist * 0.55, routing ? 0.22 : 0, 1) : 1;
         sx = pace * (Math.sin(angle) * screenRight[0] + Math.cos(angle) * screenRight[1]);
         sy = pace * (Math.sin(angle) * screenDown[0] + Math.cos(angle) * screenDown[1]);
       }
@@ -605,17 +612,21 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
       if (duck.fly <= 0) continue;
       duck.fly = Math.max(0, duck.fly - dt);
       const travel = duck.speed * dt * Math.min(1, duck.fly * 2.1);
-      duck.x += Math.sin(duck.yaw) * travel;
-      duck.z += Math.cos(duck.yaw) * travel;
-      if (Math.abs(duck.x) > cityLimit) duck.yaw *= -1;
-      if (Math.abs(duck.z) > cityLimit) duck.yaw = Math.PI - duck.yaw;
-      duck.x = clamp(duck.x, -cityLimit, cityLimit);
-      duck.z = clamp(duck.z, -cityLimit, cityLimit);
+      const x = duck.x + Math.sin(duck.yaw) * travel;
+      const z = duck.z + Math.cos(duck.yaw) * travel;
+      const nextX = clamp(x, -cityLimit, cityLimit);
+      const nextZ = clamp(z, -cityLimit, cityLimit);
+      const openX = world.walkable(nextX, duck.z);
+      if (openX) duck.x = nextX;
+      if (!openX || x !== nextX) duck.yaw *= -1;
+      const openZ = world.walkable(duck.x, nextZ);
+      if (openZ) duck.z = nextZ;
+      if (!openZ || z !== nextZ) duck.yaw = Math.PI - duck.yaw;
       const touched = buildings.filter(b => b.hp > 0 && Math.abs(b.x - duck.x) < b.w * 0.5 + duck.power
         && Math.abs(b.z - duck.z) < b.d * 0.5 + duck.power);
       if (touched.length) {
         world.burst(duck.x, duck.z, 2.4, 0xffe544);
-      demolish(touched, true, { duck });
+        demolish(touched, true, { duck });
       }
     }
   }
@@ -997,6 +1008,7 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
     map.fillStyle = "#234567";
     const side = round.underground ? 13 : 33;
     map.fillRect(-side, -side, side * 2, side * 2);
+    if (!round.underground) world.chart(map);
     const fight = round.fight;
     if (fight?.phase === "charge" || fight?.phase === "rush") {
       const { x, z, dx, dz, length } = fight.line;
@@ -1327,7 +1339,8 @@ function run({ makeWorld, districts, cityLimit, screenRight, screenDown, startAn
   }
   function groundWaypoint(x, z) {
     const limit = round.underground ? denLimit : cityLimit;
-    return waypoint(clamp(x, -limit, limit), clamp(z, -limit, limit));
+    const tile = world.groundPoint(clamp(x, -limit, limit), clamp(z, -limit, limit));
+    return waypoint(tile.x, tile.z);
   }
 
   ui.stage.addEventListener("pointerdown", event => {
