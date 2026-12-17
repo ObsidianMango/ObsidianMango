@@ -132,17 +132,14 @@ export function buildLots({T,C,scene,world,groundMat}){
   for(const z of [-13,-6,0])cone(-18,z);box(18,5,8,0,2.5,-31,0x879c86);text('FINAL TEST',0,3.5,-26.8,12);
  }
 
- for(const a of level.alternateTargets||[]){bay(a.x/2,a.z/2,a.yaw,a.w,a.d,true);const label=text('P · '+level.code,a.x/2,2.8,a.z/2,2.8);label.userData.guide=true;}
+ const alternates=(level.alternateTargets||[]).map(a=>bay(a.x/2,a.z/2,a.yaw,a.w,a.d,true));
  const t=level.target,marker=bay(t.x/2,t.z/2,t.yaw,t.w,t.d,true);text(level.code,(t.x+Math.sin(t.yaw)*(t.d/2-.44))/2,.085,(t.z+Math.cos(t.yaw)*(t.d/2-.44))/2,1.55,t.yaw,true,'#247957');
- // Beacon stays low enough to avoid blocking orbit cameras.
- const beacon=text('P · '+level.code,t.x/2,2.8,t.z/2,2.8);beacon.userData.guide=true;beacon.material.depthTest=false;beacon.renderOrder=2;
  // Precision gates create a staged route; paint cannot be bypassed by blowing up posts.
  const gates=level.gates.map((gate,i)=>{const width=level.gateWidth,group=new T.Group();group.position.set(ox+gate.x,level.realWorld?.15:.06,gate.z);group.rotation.y=gate.yaw;group.userData.guide=true;g.add(group);
   const line=new T.Mesh(boxGeo,new T.MeshBasicMaterial({color:0xffcf72,transparent:true,opacity:.9,side:T.DoubleSide}));line.scale.set(width,.035,.35);group.add(line);
   const arrowShape=new T.Shape();arrowShape.moveTo(0,-1.5);arrowShape.lineTo(-.65,-.5);arrowShape.lineTo(-.2,-.5);arrowShape.lineTo(-.2,1);arrowShape.lineTo(.2,1);arrowShape.lineTo(.2,-.5);arrowShape.lineTo(.65,-.5);arrowShape.closePath();const arrow=new T.Mesh(new T.ShapeGeometry(arrowShape),line.material);arrow.rotation.x=Math.PI/2;arrow.rotation.z=gate.reverse?Math.PI:0;arrow.position.set(0,.04,gate.reverse?-2.2:2.2);group.add(arrow);
-  const label=text(String(i+1)+(gate.reverse?' · R':''),gate.x/2,3.2,gate.z/2,2.2);label.userData.guide=true;label.material.depthTest=false;label.material.depthWrite=false;label.renderOrder=4;
   for(const side of [-1,1])piece(.35,1,.35,gate.x+Math.cos(gate.yaw)*side*(width/2+.3),.5,gate.z-Math.sin(gate.yaw)*side*(width/2+.3),0xe7b05b);
-  return{...gate,group,label,line};});
+  return{...gate,group,line};});
  if(!level.realWorld){
  // Alternating barriers force an S-turn through the cross aisle, away from bay approaches.
  const clear=(x,z,r)=>Math.hypot(x-t.x,z-t.z)>r&&level.gates.every(a=>Math.hypot(a.x-x,a.z-z)>6);
@@ -161,7 +158,7 @@ export function buildLots({T,C,scene,world,groundMat}){
   if(support){support.mesh.attach(m);continue;}
   const b=new C.Body({mass:0,material:groundMat,shape:new C.Box(new C.Vec3(Math.max(.08,size.x/2),Math.max(.08,size.y/2),Math.max(.08,size.z/2))),position:new C.Vec3(m.position.x,m.position.y,m.position.z)});b.userData={kind:'scenery'};m.userData.body=b;phys.push(b);breakables.push({mesh:m,body:b,level:index,size:size.toArray(),structure:null});
  }
- views.push({group:g,ox,marker,beacon,mini,phys,gates,buildings});
+ views.push({group:g,ox,marker,alternates,mini,phys,gates,buildings});
 
  });
  return {views,obstacles,breakables,parked:parkedCars,show(index){views.forEach((v,i)=>{v.group.visible=i===index;if(i===index){if(v.group.parent!==scene)scene.add(v.group);}else if(v.group.parent===scene)scene.remove(v.group);for(const body of v.phys){const present=world.bodies.includes(body);if(i===index&&LOTS[i]&&!v.detail){v.detail=detail.dress({group:v.group,ox:v.ox,index:i,style:LOTS[i].style,structures:breakables.filter(e=>e.level===i)});}if(i===index&&!present)world.addBody(body);else if(i!==index&&present)world.removeBody(body);}});}};

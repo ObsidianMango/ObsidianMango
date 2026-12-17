@@ -22,5 +22,23 @@ export function createLevelDestruction({onAward=()=>{},onMedal=()=>{}}={}){
   if(next>medal){medal=next;onMedal(info());}return info();
  }
  function info(){return{earned,total,percent:total?Math.min(100,Math.floor(earned/total*100)):0,medal,name:MEDAL_NAMES[medal],nextPercent:medal<3?Math.round(DESTRUCTION_THRESHOLDS[medal]*100):100,targets:targets.length,destroyed:credited.size,complete:total>0&&earned>=total};}
- return{reset,update,getInfo:info};
+ // One dot per scoring target, even on multi-storey buildings. The nearest
+ // intact section moves as the player breaks through the outer walls.
+ function visitRemaining(visit,origin){
+  for(const target of targets){
+   if(credited.has(target))continue;
+   if(target.car){
+    if(!target.car.occupied&&target.car.body)visit(target.car.body.position,target.kind);
+    continue;
+   }
+   let nearest=null,best=Infinity;
+   for(const e of target.entries){
+    if(e.broken||e.detonated||!e.body)continue;
+    const p=e.body.position,d=origin?(p.x-origin.x)**2+(p.z-origin.z)**2+p.y*p.y:0;
+    if(d<best){best=d;nearest=p;}
+   }
+   if(nearest)visit(nearest,target.kind);
+  }
+ }
+ return{reset,update,getInfo:info,visitRemaining};
 }
